@@ -1,0 +1,438 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>My Income — Mobile Earning Platform (Demo)</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
+    body { font-family: 'Inter', sans-serif; }
+    .safe-bottom { padding-bottom: env(safe-area-inset-bottom, 0px); }
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-900 min-h-screen antialiased">
+
+  <!-- Toast Container -->
+  <div id="toast-container" class="fixed top-4 right-4 left-4 md:left-auto md:w-96 z-50 space-y-2 pointer-events-none"></div>
+
+  <!-- Top Mobile/Desktop Header -->
+  <header class="sticky top-0 z-30 bg-white/90 backdrop-blur border-b border-slate-200">
+    <div class="max-w-7xl mx-auto px-4 h-16 flex items-center justify-between">
+      <div class="flex items-center gap-2.5">
+        <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-emerald-500 to-teal-600 flex items-center justify-center text-white font-extrabold shadow-sm">
+          M
+        </div>
+        <div>
+          <div class="flex items-center gap-2">
+            <span class="font-bold text-lg tracking-tight text-slate-900">My Income</span>
+            <span class="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-amber-100 text-amber-800">Demo</span>
+          </div>
+          <p class="text-[11px] text-slate-500 hidden sm:block">Demo Credits Only • No Real Money</p>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-2">
+        <div id="header-balance-pill" class="hidden items-center gap-1.5 bg-emerald-50 border border-emerald-200 px-3 py-1.5 rounded-full">
+          <span class="text-xs text-emerald-700 font-medium">Wallet:</span>
+          <span id="header-balance-text" class="text-xs font-bold text-emerald-800">0 Demo ৳</span>
+        </div>
+        <button onclick="navigateTo('admin')" class="text-xs font-semibold px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-100 text-slate-700 transition">
+          Admin
+        </button>
+        <button id="header-logout-btn" onclick="logoutUser()" class="hidden text-xs font-semibold px-3 py-1.5 rounded-lg bg-slate-900 text-white hover:bg-slate-800 transition">
+          Logout
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <div class="max-w-7xl mx-auto flex">
+    <!-- Desktop Sidebar -->
+    <aside id="desktop-sidebar" class="hidden md:flex flex-col w-64 shrink-0 border-r border-slate-200 bg-white min-h-[calc(100vh-4rem)] p-4">
+      <nav class="space-y-1">
+        <button data-nav="dashboard" onclick="navigateTo('dashboard')" class="nav-btn w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium text-slate-600 hover:bg-slate-100">
+          <span>🏠</span> User Dashboard
+        </button>
+        <button data-nav="wallet" onclick="navigateTo('wallet')" class="nav-btn w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium text-slate-600 hover:bg-slate-100">
+          <span>💳</span> Wallet Balance
+        </button>
+        <button data-nav="deposit" onclick="navigateTo('deposit')" class="nav-btn w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium text-slate-600 hover:bg-slate-100">
+          <span>⬇️</span> Deposit
+        </button>
+        <button data-nav="withdraw" onclick="navigateTo('withdraw')" class="nav-btn w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium text-slate-600 hover:bg-slate-100">
+          <span>⬆️</span> Withdraw
+        </button>
+        <button data-nav="tasks" onclick="navigateTo('tasks')" class="nav-btn w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium text-slate-600 hover:bg-slate-100">
+          <span>✅</span> Daily Tasks
+        </button>
+        <button data-nav="referrals" onclick="navigateTo('referrals')" class="nav-btn w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium text-slate-600 hover:bg-slate-100">
+          <span>🤝</span> Referral System
+        </button>
+        <button data-nav="history" onclick="navigateTo('history')" class="nav-btn w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium text-slate-600 hover:bg-slate-100">
+          <span>📜</span> Transaction History
+        </button>
+        <div class="pt-3 mt-3 border-t border-slate-200">
+          <button data-nav="admin" onclick="navigateTo('admin')" class="nav-btn w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium text-indigo-700 hover:bg-indigo-50">
+            <span>🛡️</span> Admin Dashboard
+          </button>
+        </div>
+      </nav>
+    </aside>
+
+    <!-- Main Content -->
+    <main class="flex-1 p-4 md:p-8 pb-24 md:pb-10 max-w-5xl mx-auto w-full">
+
+      <!-- 1. AUTH VIEW -->
+      <section id="view-auth" class="hidden max-w-md mx-auto mt-4">
+        <div class="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
+          <div class="bg-gradient-to-r from-emerald-600 to-teal-600 p-6 text-white">
+            <h1 class="text-2xl font-bold">Welcome to My Income</h1>
+            <p class="text-emerald-100 text-sm mt-1">Sign in or create an account to start earning demo rewards.</p>
+          </div>
+
+          <div class="flex border-b border-slate-200">
+            <button id="tab-login" onclick="switchAuthTab('login')" class="flex-1 py-3 text-sm font-semibold border-b-2 border-emerald-600 text-emerald-700">Login</button>
+            <button id="tab-register" onclick="switchAuthTab('register')" class="flex-1 py-3 text-sm font-semibold border-b-2 border-transparent text-slate-500">Register</button>
+          </div>
+
+          <form id="login-form" onsubmit="handleLogin(event)" class="p-6 space-y-4">
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">Email Address</label>
+              <input type="email" id="login-email" required placeholder="you@example.com" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500" />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">Password</label>
+              <input type="password" id="login-password" required placeholder="••••••••" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500" />
+            </div>
+            <button type="submit" class="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-sm shadow-sm transition">
+              Sign In
+            </button>
+          </form>
+
+          <form id="register-form" onsubmit="handleRegister(event)" class="hidden p-6 space-y-4">
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">Full Name</label>
+              <input type="text" id="reg-name" required placeholder="Ariful Islam" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500" />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">Mobile Number</label>
+              <input type="text" id="reg-phone" required placeholder="017XXXXXXXX" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500" />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">Email Address</label>
+              <input type="email" id="reg-email" required placeholder="you@example.com" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500" />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">Password (min 6 chars)</label>
+              <input type="password" id="reg-password" required minlength="6" placeholder="••••••••" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500" />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">Referral Code (Optional)</label>
+              <input type="text" id="reg-referral" placeholder="e.g. MI7A2B1C" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm uppercase focus:outline-none focus:ring-2 focus:ring-emerald-500" />
+            </div>
+            <button type="submit" class="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-sm shadow-sm transition">
+              Create Free Account
+            </button>
+          </form>
+        </div>
+      </section>
+
+      <!-- 2. USER DASHBOARD -->
+      <section id="view-dashboard" class="hidden space-y-6">
+        <div class="bg-gradient-to-br from-emerald-600 via-teal-600 to-cyan-700 rounded-2xl p-6 text-white shadow-md">
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div>
+              <p class="text-emerald-100 text-xs font-semibold uppercase tracking-wider">Hello, <span id="dash-name">User</span></p>
+              <h2 class="text-3xl sm:text-4xl font-extrabold mt-1" id="dash-balance">0.00 Demo ৳</h2>
+              <p class="text-xs text-emerald-100 mt-1">Demo Balance • Deposits require Admin approval</p>
+            </div>
+            <div class="flex gap-2.5">
+              <button onclick="navigateTo('deposit')" class="flex-1 sm:flex-none px-4 py-2.5 rounded-xl bg-white text-emerald-700 font-semibold text-sm hover:bg-emerald-50 transition">
+                + Deposit
+              </button>
+              <button onclick="navigateTo('withdraw')" class="flex-1 sm:flex-none px-4 py-2.5 rounded-xl bg-emerald-800/60 border border-white/25 text-white font-semibold text-sm hover:bg-emerald-800 transition">
+                Withdraw
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+          <button onclick="navigateTo('tasks')" class="bg-white p-4 rounded-2xl border border-slate-200 hover:border-emerald-400 text-left transition shadow-sm">
+            <span class="text-2xl">✅</span>
+            <p class="font-bold text-sm mt-2">Daily Tasks</p>
+            <p class="text-xs text-slate-500">Earn demo rewards</p>
+          </button>
+          <button onclick="navigateTo('wallet')" class="bg-white p-4 rounded-2xl border border-slate-200 hover:border-emerald-400 text-left transition shadow-sm">
+            <span class="text-2xl">💳</span>
+            <p class="font-bold text-sm mt-2">Wallet</p>
+            <p class="text-xs text-slate-500">View earnings breakdown</p>
+          </button>
+          <button onclick="navigateTo('referrals')" class="bg-white p-4 rounded-2xl border border-slate-200 hover:border-emerald-400 text-left transition shadow-sm">
+            <span class="text-2xl">🤝</span>
+            <p class="font-bold text-sm mt-2">Refer & Earn</p>
+            <p class="text-xs text-slate-500">50 Demo ৳ / invite</p>
+          </button>
+          <button onclick="navigateTo('history')" class="bg-white p-4 rounded-2xl border border-slate-200 hover:border-emerald-400 text-left transition shadow-sm">
+            <span class="text-2xl">📜</span>
+            <p class="font-bold text-sm mt-2">History</p>
+            <p class="text-xs text-slate-500">All transactions</p>
+          </button>
+        </div>
+
+        <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
+          <div class="flex items-center justify-between mb-4">
+            <h3 class="font-bold text-base">Recent Activity</h3>
+            <button onclick="navigateTo('history')" class="text-xs font-semibold text-emerald-600 hover:underline">View All</button>
+          </div>
+          <div id="dash-recent-list" class="space-y-3 text-sm text-slate-600"></div>
+        </div>
+      </section>
+
+      <!-- 3. WALLET BALANCE -->
+      <section id="view-wallet" class="hidden space-y-6">
+        <div>
+          <h2 class="text-2xl font-bold">Wallet Balance</h2>
+          <p class="text-sm text-slate-500">Detailed breakdown of your demo credits</p>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+          <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
+            <p class="text-xs font-semibold text-slate-500 uppercase">Available Balance</p>
+            <p id="wallet-available" class="text-2xl font-extrabold text-emerald-600 mt-1">0.00 Demo ৳</p>
+          </div>
+          <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
+            <p class="text-xs font-semibold text-slate-500 uppercase">Approved Deposits</p>
+            <p id="wallet-deposited" class="text-2xl font-extrabold text-slate-900 mt-1">0.00 Demo ৳</p>
+          </div>
+          <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
+            <p class="text-xs font-semibold text-slate-500 uppercase">Task Earnings</p>
+            <p id="wallet-tasks" class="text-2xl font-extrabold text-indigo-600 mt-1">0.00 Demo ৳</p>
+          </div>
+          <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
+            <p class="text-xs font-semibold text-slate-500 uppercase">Referral Bonuses</p>
+            <p id="wallet-referrals" class="text-2xl font-extrabold text-teal-600 mt-1">0.00 Demo ৳</p>
+          </div>
+          <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
+            <p class="text-xs font-semibold text-slate-500 uppercase">Pending Deposits</p>
+            <p id="wallet-pending-dep" class="text-2xl font-extrabold text-amber-600 mt-1">0.00 Demo ৳</p>
+          </div>
+          <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
+            <p class="text-xs font-semibold text-slate-500 uppercase">Approved Withdrawals</p>
+            <p id="wallet-withdrawn" class="text-2xl font-extrabold text-rose-600 mt-1">0.00 Demo ৳</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- 4. DEPOSIT PAGE -->
+      <section id="view-deposit" class="hidden space-y-6">
+        <div>
+          <h2 class="text-2xl font-bold">Deposit Demo Money</h2>
+          <p class="text-sm text-slate-500">Demo environment only. No real money is processed.</p>
+        </div>
+
+        <div class="bg-amber-50 border border-amber-200 rounded-2xl p-4 text-xs sm:text-sm text-amber-900">
+          <strong>Important Notice:</strong> Submitting a deposit request does <strong>not</strong> add balance automatically. An admin must verify and approve your request first.
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div class="bg-white p-4 rounded-2xl border border-pink-200 shadow-sm flex items-center justify-between">
+            <div>
+              <span class="text-xs font-bold uppercase text-pink-600">bKash (Demo Send Money)</span>
+              <p id="deposit-bkash-num" class="text-lg font-extrabold text-slate-900 mt-0.5">Loading...</p>
+            </div>
+            <button onclick="copyText(document.getElementById('deposit-bkash-num').textContent)" class="px-3 py-1.5 rounded-lg bg-pink-50 text-pink-700 text-xs font-semibold hover:bg-pink-100">Copy</button>
+          </div>
+
+          <div class="bg-white p-4 rounded-2xl border border-orange-200 shadow-sm flex items-center justify-between">
+            <div>
+              <span class="text-xs font-bold uppercase text-orange-600">Nagad (Demo Send Money)</span>
+              <p id="deposit-nagad-num" class="text-lg font-extrabold text-slate-900 mt-0.5">Loading...</p>
+            </div>
+            <button onclick="copyText(document.getElementById('deposit-nagad-num').textContent)" class="px-3 py-1.5 rounded-lg bg-orange-50 text-orange-700 text-xs font-semibold hover:bg-orange-100">Copy</button>
+          </div>
+        </div>
+
+        <form onsubmit="handleDeposit(event)" class="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm space-y-4">
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">Payment Method</label>
+              <select id="dep-method" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm">
+                <option value="bKash">bKash</option>
+                <option value="Nagad">Nagad</option>
+              </select>
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">Demo Amount (50 - 100,000)</label>
+              <input type="number" id="dep-amount" min="50" max="100000" required placeholder="500" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm" />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">Your Sender Number</label>
+              <input type="text" id="dep-sender" required placeholder="017XXXXXXXX" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm" />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">Demo Transaction ID (TrxID)</label>
+              <input type="text" id="dep-trx" required placeholder="DEMO9X8Y7Z" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm uppercase" />
+            </div>
+          </div>
+          <button type="submit" class="w-full sm:w-auto px-6 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-sm transition">
+            Submit Deposit Request
+          </button>
+        </form>
+
+        <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
+          <h3 class="font-bold text-base mb-3">Your Deposit Requests</h3>
+          <div id="user-deposits-list" class="space-y-2.5"></div>
+        </div>
+      </section>
+
+      <!-- 5. WITHDRAW PAGE -->
+      <section id="view-withdraw" class="hidden space-y-6">
+        <div>
+          <h2 class="text-2xl font-bold">Withdraw Demo Funds</h2>
+          <p class="text-sm text-slate-500">Request a demo payout to your mobile wallet</p>
+        </div>
+
+        <form onsubmit="handleWithdraw(event)" class="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm space-y-4">
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">Method</label>
+              <select id="wd-method" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm">
+                <option value="bKash">bKash</option>
+                <option value="Nagad">Nagad</option>
+              </select>
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">Receiver Number</label>
+              <input type="text" id="wd-account" required placeholder="017XXXXXXXX" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm" />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">Amount (Min 100 Demo ৳)</label>
+              <input type="number" id="wd-amount" min="100" max="50000" required placeholder="200" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm" />
+            </div>
+          </div>
+          <button type="submit" class="w-full sm:w-auto px-6 py-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-semibold text-sm transition">
+            Submit Withdrawal Request
+          </button>
+        </form>
+
+        <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
+          <h3 class="font-bold text-base mb-3">Your Withdrawal Requests</h3>
+          <div id="user-withdrawals-list" class="space-y-2.5"></div>
+        </div>
+      </section>
+
+      <!-- 6. DAILY TASKS -->
+      <section id="view-tasks" class="hidden space-y-6">
+        <div>
+          <h2 class="text-2xl font-bold">Daily Tasks</h2>
+          <p class="text-sm text-slate-500">Complete daily tasks once per day to earn demo credits</p>
+        </div>
+        <div id="tasks-list" class="grid grid-cols-1 sm:grid-cols-2 gap-4"></div>
+      </section>
+
+      <!-- 7. REFERRAL SYSTEM -->
+      <section id="view-referrals" class="hidden space-y-6">
+        <div>
+          <h2 class="text-2xl font-bold">Referral System</h2>
+          <p class="text-sm text-slate-500">Share your referral code and earn 50 Demo ৳ per friend</p>
+        </div>
+
+        <div class="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm space-y-4">
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 rounded-xl bg-emerald-50 border border-emerald-200">
+            <div>
+              <p class="text-xs font-semibold text-emerald-700 uppercase">Your Unique Referral Code</p>
+              <p id="ref-code-display" class="text-2xl font-extrabold text-emerald-900 tracking-wider mt-0.5">------</p>
+            </div>
+            <button onclick="copyText(document.getElementById('ref-code-display').textContent)" class="px-4 py-2.5 rounded-xl bg-emerald-600 text-white text-sm font-semibold hover:bg-emerald-700 transition">
+              Copy Referral Code
+            </button>
+          </div>
+
+          <div class="grid grid-cols-2 gap-4">
+            <div class="p-4 rounded-xl bg-slate-50 border border-slate-200">
+              <p class="text-xs text-slate-500 font-semibold">Invited Friends</p>
+              <p id="ref-count" class="text-2xl font-bold mt-1">0</p>
+            </div>
+            <div class="p-4 rounded-xl bg-slate-50 border border-slate-200">
+              <p class="text-xs text-slate-500 font-semibold">Total Demo Bonus</p>
+              <p id="ref-bonus" class="text-2xl font-bold text-emerald-600 mt-1">0 Demo ৳</p>
+            </div>
+          </div>
+        </div>
+
+        <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
+          <h3 class="font-bold text-base mb-3">Invited Users</h3>
+          <div id="ref-users-list" class="space-y-2"></div>
+        </div>
+      </section>
+
+      <!-- 8. TRANSACTION HISTORY -->
+      <section id="view-history" class="hidden space-y-6">
+        <div>
+          <h2 class="text-2xl font-bold">Transaction History</h2>
+          <p class="text-sm text-slate-500">Complete ledger of your demo wallet activity</p>
+        </div>
+        <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+          <div id="history-list" class="divide-y divide-slate-100"></div>
+        </div>
+      </section>
+
+      <!-- 9. ADMIN DASHBOARD -->
+      <section id="view-admin" class="hidden space-y-6">
+        <div id="admin-auth-gate" class="max-w-md mx-auto bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+          <div class="bg-slate-900 p-6 text-white">
+            <h2 class="text-xl font-bold">Admin Security Portal</h2>
+            <p class="text-xs text-slate-300 mt-1">2-Step Authentication Required</p>
+          </div>
+
+          <form id="admin-login-form" onsubmit="handleAdminLogin(event)" class="p-6 space-y-4">
+            <div class="text-xs bg-indigo-50 text-indigo-800 p-3 rounded-xl">
+              <strong>Demo Admin:</strong> admin@myincome.demo / Admin@1234
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">Admin Email</label>
+              <input type="email" id="admin-email" required placeholder="admin@myincome.demo" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm" />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">Admin Password</label>
+              <input type="password" id="admin-password" required placeholder="••••••••" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm" />
+            </div>
+            <button type="submit" class="w-full py-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-semibold text-sm">
+              Continue to Step 2
+            </button>
+          </form>
+
+          <form id="admin-pin-form" onsubmit="handleAdminPin(event)" class="hidden p-6 space-y-4">
+            <div class="text-xs bg-amber-50 text-amber-900 p-3 rounded-xl">
+              Enter your server-side <strong>6-digit Admin Verification Code</strong> (demo default: <code>482916</code>).
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">6-Digit Verification Code</label>
+              <input type="text" id="admin-pin" required maxlength="6" pattern="\d{6}" inputmode="numeric" placeholder="••••••" class="w-full text-center tracking-[0.5em] text-lg font-bold px-3.5 py-3 rounded-xl border border-slate-300" />
+            </div>
+            <button type="submit" class="w-full py-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-sm">
+              Verify & Open Admin Dashboard
+            </button>
+          </form>
+        </div>
+
+        <div id="admin-panel" class="hidden space-y-6">
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h2 class="text-2xl font-bold">Admin Dashboard</h2>
+              <p class="text-sm text-slate-500">Approve/reject deposits & withdrawals and manage payment numbers</p>
+            </div>
+            <div class="flex gap-2">
+              <button onclick="loadAdminDashboard()" class="px-4 py-2 rounded-xl bg-white border border-slate-300 text-xs font-semibold hover:bg-slate-50">Refresh</button>
+              <button onclick="logoutAdmin()" class="px-4 py-2 rounded-xl bg-rose-600 text-white text-xs font-semibold hover:bg-rose-700">Lock Admin</button>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-3 gap-3">
+            <div class="bg-white p-4 rounded-2xl border border-slate-200">
+              <p class="text-xs text-slate-500 font-semibold">Total Users</p>
+              <p id="adm-users-count" class="text-2xl font-extrabold mt-1">0</p>
+            </div>
+            <div class="bg-white p-4 rounded-2xl border border
