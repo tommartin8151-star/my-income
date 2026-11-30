@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>My Income — Mobile Earning Platform (Demo)</title>
+  <title>My Income — Mobile Earning Platform</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <style>
     @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
@@ -25,16 +25,15 @@
         <div>
           <div class="flex items-center gap-2">
             <span class="font-bold text-lg tracking-tight text-slate-900">My Income</span>
-            <span class="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-amber-100 text-amber-800">Demo</span>
           </div>
-          <p class="text-[11px] text-slate-500 hidden sm:block">Demo Credits Only • No Real Money</p>
+          <p class="text-[11px] text-slate-500 hidden sm:block">Earn Rewards & Manage Your Wallet</p>
         </div>
       </div>
 
       <div class="flex items-center gap-2">
         <div id="header-balance-pill" class="hidden items-center gap-1.5 bg-emerald-50 border border-emerald-200 px-3 py-1.5 rounded-full">
           <span class="text-xs text-emerald-700 font-medium">Wallet:</span>
-          <span id="header-balance-text" class="text-xs font-bold text-emerald-800">0 Demo ৳</span>
+          <span id="header-balance-text" class="text-xs font-bold text-emerald-800">0.00 BDT ৳</span>
         </div>
         <button onclick="navigateTo('admin')" class="text-xs font-semibold px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-100 text-slate-700 transition">
           Admin
@@ -87,7 +86,7 @@
         <div class="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
           <div class="bg-gradient-to-r from-emerald-600 to-teal-600 p-6 text-white">
             <h1 class="text-2xl font-bold">Welcome to My Income</h1>
-            <p class="text-emerald-100 text-sm mt-1">Sign in or create an account to start earning demo rewards.</p>
+            <p class="text-emerald-100 text-sm mt-1">Sign in or create an account to start earning rewards.</p>
           </div>
           <div class="flex border-b border-slate-200">
             <button id="tab-login" onclick="switchAuthTab('login')" class="flex-1 py-3 text-sm font-semibold border-b-2 border-emerald-600 text-emerald-700">Login</button>
@@ -136,8 +135,8 @@
           <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div>
               <p class="text-emerald-100 text-xs font-semibold uppercase tracking-wider">Hello, <span id="dash-name">User</span></p>
-              <h2 class="text-3xl sm:text-4xl font-extrabold mt-1" id="dash-balance">0.00 Demo ৳</h2>
-              <p class="text-xs text-emerald-100 mt-1">Demo Balance • Deposits require Admin approval</p>
+              <h2 class="text-3xl sm:text-4xl font-extrabold mt-1" id="dash-balance">0.00 BDT ৳</h2>
+              <p class="text-xs text-emerald-100 mt-1">Wallet Balance • Deposits require Admin approval</p>
             </div>
             <div class="flex gap-2.5">
               <button onclick="navigateTo('deposit')" class="flex-1 sm:flex-none px-4 py-2.5 rounded-xl bg-white text-emerald-700 font-semibold text-sm hover:bg-emerald-50 transition">+ Deposit</button>
@@ -147,13 +146,13 @@
         </div>
         <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
           <button onclick="navigateTo('tasks')" class="bg-white p-4 rounded-2xl border border-slate-200 hover:border-emerald-400 text-left transition shadow-sm">
-            <span class="text-2xl">✅</span><p class="font-bold text-sm mt-2">Daily Tasks</p><p class="text-xs text-slate-500">Earn demo rewards</p>
+            <span class="text-2xl">✅</span><p class="font-bold text-sm mt-2">Daily Tasks</p><p class="text-xs text-slate-500">Earn daily rewards</p>
           </button>
           <button onclick="navigateTo('wallet')" class="bg-white p-4 rounded-2xl border border-slate-200 hover:border-emerald-400 text-left transition shadow-sm">
             <span class="text-2xl">💳</span><p class="font-bold text-sm mt-2">Wallet</p><p class="text-xs text-slate-500">View earnings breakdown</p>
           </button>
           <button onclick="navigateTo('referrals')" class="bg-white p-4 rounded-2xl border border-slate-200 hover:border-emerald-400 text-left transition shadow-sm">
-            <span class="text-2xl">🤝</span><p class="font-bold text-sm mt-2">Refer & Earn</p><p class="text-xs text-slate-500">50 Demo ৳ / invite</p>
+            <span class="text-2xl">🤝</span><p class="font-bold text-sm mt-2">Refer & Earn</p><p class="text-xs text-slate-500">50 BDT ৳ / invite</p>
           </button>
           <button onclick="navigateTo('history')" class="bg-white p-4 rounded-2xl border border-slate-200 hover:border-emerald-400 text-left transition shadow-sm">
             <span class="text-2xl">📜</span><p class="font-bold text-sm mt-2">History</p><p class="text-xs text-slate-500">All transactions</p>
@@ -172,30 +171,29 @@
       <section id="view-wallet" class="hidden space-y-6">
         <div>
           <h2 class="text-2xl font-bold">Wallet Balance</h2>
-          <p class="text-sm text-slate-500">Detailed breakdown of your demo credits</p>
+          <p class="text-sm text-slate-500">Detailed breakdown of your wallet</p>
         </div>
         <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-          <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm"><p class="text-xs font-semibold text-slate-500 uppercase">Available Balance</p><p id="wallet-available" class="text-2xl font-extrabold text-emerald-600 mt-1">0.00 Demo ৳</p></div>
-          <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm"><p class="text-xs font-semibold text-slate-500 uppercase">Approved Deposits</p><p id="wallet-deposited" class="text-2xl font-extrabold text-slate-900 mt-1">0.00 Demo ৳</p></div>
-          <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm"><p class="text-xs font-semibold text-slate-500 uppercase">Task Earnings</p><p id="wallet-tasks" class="text-2xl font-extrabold text-indigo-600 mt-1">0.00 Demo ৳</p></div>
-          <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm"><p class="text-xs font-semibold text-slate-500 uppercase">Referral Bonuses</p><p id="wallet-referrals" class="text-2xl font-extrabold text-teal-600 mt-1">0.00 Demo ৳</p></div>
-          <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm"><p class="text-xs font-semibold text-slate-500 uppercase">Pending Deposits</p><p id="wallet-pending-dep" class="text-2xl font-extrabold text-amber-600 mt-1">0.00 Demo ৳</p></div>
-          <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm"><p class="text-xs font-semibold text-slate-500 uppercase">Approved Withdrawals</p><p id="wallet-withdrawn" class="text-2xl font-extrabold text-rose-600 mt-1">0.00 Demo ৳</p></div>
+          <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm"><p class="text-xs font-semibold text-slate-500 uppercase">Available Balance</p><p id="wallet-available" class="text-2xl font-extrabold text-emerald-600 mt-1">0.00 BDT ৳</p></div>
+          <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm"><p class="text-xs font-semibold text-slate-500 uppercase">Approved Deposits</p><p id="wallet-deposited" class="text-2xl font-extrabold text-slate-900 mt-1">0.00 BDT ৳</p></div>
+          <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm"><p class="text-xs font-semibold text-slate-500 uppercase">Task Earnings</p><p id="wallet-tasks" class="text-2xl font-extrabold text-indigo-600 mt-1">0.00 BDT ৳</p></div>
+          <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm"><p class="text-xs font-semibold text-slate-500 uppercase">Referral Bonuses</p><p id="wallet-referrals" class="text-2xl font-extrabold text-teal-600 mt-1">0.00 BDT ৳</p></div>
+          <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm"><p class="text-xs font-semibold text-slate-500 uppercase">Pending Deposits</p><p id="wallet-pending-dep" class="text-2xl font-extrabold text-amber-600 mt-1">0.00 BDT ৳</p></div>
+          <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm"><p class="text-xs font-semibold text-slate-500 uppercase">Approved Withdrawals</p><p id="wallet-withdrawn" class="text-2xl font-extrabold text-rose-600 mt-1">0.00 BDT ৳</p></div>
         </div>
       </section>
 
-      <!-- 4. DEPOSIT PAGE (WhatsApp Request + Admin Number) -->
+      <!-- 4. DEPOSIT PAGE -->
       <section id="view-deposit" class="hidden space-y-6">
         <div>
-          <h2 class="text-2xl font-bold">Deposit Demo Money</h2>
+          <h2 class="text-2xl font-bold">Deposit Funds</h2>
           <p class="text-sm text-slate-500">Request deposit, message Admin on WhatsApp for payment number, then submit TrxID</p>
         </div>
 
         <div class="bg-amber-50 border border-amber-200 rounded-2xl p-4 text-xs sm:text-sm text-amber-900">
-          <strong>Important:</strong> Submitting a deposit never adds balance automatically. Admin will give you the bKash/Nagad number on WhatsApp or here, and balance is credited only after Admin approval.
+          <strong>Important:</strong> Submitting a deposit never adds balance automatically. Admin will give you the bKash/Nagad number on WhatsApp or here, and balance is credited only after Admin verification and approval.
         </div>
 
-        <!-- Step 1: Request Deposit & Message Admin on WhatsApp -->
         <form onsubmit="handleRequestDeposit(event)" class="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm space-y-4">
           <h3 class="font-bold text-base">Step 1: Request Deposit & Get Payment Number</h3>
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -207,7 +205,7 @@
               </select>
             </div>
             <div>
-              <label class="block text-xs font-semibold text-slate-700 mb-1">Demo Amount (50 - 100,000)</label>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">Amount (50 - 100,000 BDT)</label>
               <input type="number" id="dep-amount" min="50" max="100000" required placeholder="500" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm" />
             </div>
           </div>
@@ -216,7 +214,6 @@
           </button>
         </form>
 
-        <!-- Direct WhatsApp Launch Card -->
         <div id="whatsapp-action-box" class="hidden bg-green-50 border border-green-300 rounded-2xl p-5 space-y-3">
           <p class="text-sm font-bold text-green-900">✅ Deposit Request <span id="wa-req-id">#0</span> Created!</p>
           <p class="text-xs text-green-800">Tap the button below to send the message to Admin on WhatsApp and get the bKash/Nagad number:</p>
@@ -225,7 +222,6 @@
           </a>
         </div>
 
-        <!-- Step 2: User's Deposit Requests & TrxID Submission -->
         <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
           <h3 class="font-bold text-base mb-3">Your Deposit Requests (Submit TrxID Here)</h3>
           <div id="user-deposits-list" class="space-y-3"></div>
@@ -235,8 +231,8 @@
       <!-- 5. WITHDRAW PAGE -->
       <section id="view-withdraw" class="hidden space-y-6">
         <div>
-          <h2 class="text-2xl font-bold">Withdraw Demo Funds</h2>
-          <p class="text-sm text-slate-500">Request a demo payout to your mobile wallet</p>
+          <h2 class="text-2xl font-bold">Withdraw Funds</h2>
+          <p class="text-sm text-slate-500">Request a payout to your mobile wallet</p>
         </div>
         <form onsubmit="handleWithdraw(event)" class="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm space-y-4">
           <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
@@ -252,7 +248,7 @@
               <input type="text" id="wd-account" required placeholder="017XXXXXXXX" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm" />
             </div>
             <div>
-              <label class="block text-xs font-semibold text-slate-700 mb-1">Amount (Min 100 Demo ৳)</label>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">Amount (Min 100 BDT ৳)</label>
               <input type="number" id="wd-amount" min="100" max="50000" required placeholder="200" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm" />
             </div>
           </div>
@@ -266,13 +262,13 @@
 
       <!-- 6. DAILY TASKS -->
       <section id="view-tasks" class="hidden space-y-6">
-        <div><h2 class="text-2xl font-bold">Daily Tasks</h2><p class="text-sm text-slate-500">Complete daily tasks once per day to earn demo credits</p></div>
+        <div><h2 class="text-2xl font-bold">Daily Tasks</h2><p class="text-sm text-slate-500">Complete daily tasks once per day to earn rewards</p></div>
         <div id="tasks-list" class="grid grid-cols-1 sm:grid-cols-2 gap-4"></div>
       </section>
 
       <!-- 7. REFERRAL SYSTEM -->
       <section id="view-referrals" class="hidden space-y-6">
-        <div><h2 class="text-2xl font-bold">Referral System</h2><p class="text-sm text-slate-500">Share your referral code and earn 50 Demo ৳ per friend</p></div>
+        <div><h2 class="text-2xl font-bold">Referral System</h2><p class="text-sm text-slate-500">Share your referral code and earn 50 BDT ৳ per friend</p></div>
         <div class="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm space-y-4">
           <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 rounded-xl bg-emerald-50 border border-emerald-200">
             <div>
@@ -283,7 +279,7 @@
           </div>
           <div class="grid grid-cols-2 gap-4">
             <div class="p-4 rounded-xl bg-slate-50 border border-slate-200"><p class="text-xs text-slate-500 font-semibold">Invited Friends</p><p id="ref-count" class="text-2xl font-bold mt-1">0</p></div>
-            <div class="p-4 rounded-xl bg-slate-50 border border-slate-200"><p class="text-xs text-slate-500 font-semibold">Total Demo Bonus</p><p id="ref-bonus" class="text-2xl font-bold text-emerald-600 mt-1">0 Demo ৳</p></div>
+            <div class="p-4 rounded-xl bg-slate-50 border border-slate-200"><p class="text-xs text-slate-500 font-semibold">Total Bonus</p><p id="ref-bonus" class="text-2xl font-bold text-emerald-600 mt-1">0.00 BDT ৳</p></div>
           </div>
         </div>
         <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
@@ -294,7 +290,7 @@
 
       <!-- 8. TRANSACTION HISTORY -->
       <section id="view-history" class="hidden space-y-6">
-        <div><h2 class="text-2xl font-bold">Transaction History</h2><p class="text-sm text-slate-500">Complete ledger of your demo wallet activity</p></div>
+        <div><h2 class="text-2xl font-bold">Transaction History</h2><p class="text-sm text-slate-500">Complete ledger of your wallet activity</p></div>
         <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden"><div id="history-list" class="divide-y divide-slate-100"></div></div>
       </section>
 
@@ -306,13 +302,12 @@
             <p class="text-xs text-slate-300 mt-1">2-Step Authentication Required</p>
           </div>
           <form id="admin-login-form" onsubmit="handleAdminLogin(event)" class="p-6 space-y-4">
-            <div class="text-xs bg-indigo-50 text-indigo-800 p-3 rounded-xl"><strong>Demo Admin:</strong> admin@myincome.demo / Admin@1234</div>
-            <div><label class="block text-xs font-semibold text-slate-700 mb-1">Admin Email</label><input type="email" id="admin-email" required placeholder="admin@myincome.demo" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm" /></div>
+            <div><label class="block text-xs font-semibold text-slate-700 mb-1">Admin Email</label><input type="email" id="admin-email" required placeholder="admin@myincome.com" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm" /></div>
             <div><label class="block text-xs font-semibold text-slate-700 mb-1">Admin Password</label><input type="password" id="admin-password" required placeholder="••••••••" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm" /></div>
             <button type="submit" class="w-full py-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-semibold text-sm">Continue to Step 2</button>
           </form>
           <form id="admin-pin-form" onsubmit="handleAdminPin(event)" class="hidden p-6 space-y-4">
-            <div class="text-xs bg-amber-50 text-amber-900 p-3 rounded-xl">Enter your server-side <strong>6-digit Admin Verification Code</strong> (demo default: <code>482916</code>).</div>
+            <div class="text-xs bg-amber-50 text-amber-900 p-3 rounded-xl">Enter your server-side <strong>6-digit Admin Verification Code</strong>.</div>
             <div><label class="block text-xs font-semibold text-slate-700 mb-1">6-Digit Verification Code</label><input type="text" id="admin-pin" required maxlength="6" pattern="\d{6}" inputmode="numeric" placeholder="••••••" class="w-full text-center tracking-[0.5em] text-lg font-bold px-3.5 py-3 rounded-xl border border-slate-300" /></div>
             <button type="submit" class="w-full py-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-sm">Verify & Open Admin Dashboard</button>
           </form>
