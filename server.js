@@ -1,207 +1,76 @@
 const express = require('express');
 const session = require('express-session');
 const bcrypt = require('bcryptjs');
-const sqlite = require('node:sqlite');
+const admin = require('firebase-admin');
 const crypto = require('crypto');
+const fs = require('fs');
 const path = require('path');
 
-const SqliteDB = sqlite.Database || sqlite.DatabaseSync;
 const app = express();
 const PORT = process.env.PORT || 3000;
-
 app.set('trust proxy', 1);
 
 const ADMIN_6DIGIT_CODE = process.env.ADMIN_6DIGIT_CODE || '482916';
+const ADMIN_EMAIL = (process.env.ADMIN_EMAIL || 'admin@myincome.com').trim().toLowerCase();
+const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'Admin@1234';
 const SESSION_SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
-const DB_PATH = process.env.DB_PATH || path.join(__dirname, 'myincome.db');
 
-const db = new SqliteDB(DB_PATH);
-db.exec('PRAGMA journal_mode = WAL;');
-db.exec('PRAGMA foreign_keys = ON;');
+// Load Firebase Service Account from Render Secret File or Env Var
+function loadServiceAccount() {
+  const candidates = ['/etc/secrets/firebase.json', path.join(__dirname, 'firebase.json')];
+  for (const filePath of candidates) {
+    if (fs.existsSync(filePath)) {
+      return JSON.parse(fs.readFileSync(filePath, 'utf8'));
+    }
+  }
+  if (process.env.FIREBASE_SERVICE_ACCOUNT_JSON) {
+    return JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT_JSON);
+  }
+  throw new Error('Firebase service account not found in /etc/secrets/firebase.json or env.');
+}
 
-function runTx(fn) {
-  db.exec('BEGIN IMMEDIATE');
-  try {
-    const result = fn();
-    db.exec('COMMIT');
-    return result;
-  } catch (err) {
-    try { db.exec('ROLLBACK'); } catch {}
-    throw err;
+admin.initializeApp({ credential: admin.credential.cert(loadServiceAccount()) });
+const db = admin.firestore();
+
+// Persistent Firestore Session Store
+class FirestoreStore extends session.Store {
+  get(sid, cb) {
+    db.collection('sessions').doc(sid).get()
+      .then((snap) => {
+        if (!snap.exists) return cb(null, null);
+        const doc = snap.data();
+        if (doc.expiresAt && doc.expiresAt < Date.now()) {
+          db.collection('sessions').doc(sid).delete().catch(() => {});
+          return cb(null, null);
+        }
+        cb(null, JSON.parse(doc.data));
+      })
+      .catch((err) => cb(err));
+  }
+  set(sid, sess, cb) {
+    const ttl = sess?.cookie?.maxAge || 1000 * 60 * 60 * 12;
+    db.collection('sessions').doc(sid).set({
+      data: JSON.stringify(sess),
+      expiresAt: Date.now() + ttl
+    }).then(() => cb && cb(null)).catch((err) => cb && cb(err));
+  }
+  destroy(sid, cb) {
+    db.collection('sessions').doc(sid).delete()
+      .then(() => cb && cb(null)).catch((err) => cb && cb(err));
   }
 }
 
-function isUniqueError(err) {
-  return (
-    err &&
-    (err.code === 'SQLITE_CONSTRAINT_UNIQUE' ||
-      err.errcode === 2067 ||
-      (typeof err.message === 'string' && err.message.includes('UNIQUE constraint failed')))
-  );
-}
-
-db.exec(`
-  CREATE TABLE IF NOT EXISTS users (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    name TEXT NOT NULL,
-    phone TEXT NOT NULL,
-    email TEXT NOT NULL UNIQUE,
-    password_hash TEXT NOT NULL,
-    balance REAL NOT NULL DEFAULT 0,
-    referral_code TEXT NOT NULL UNIQUE,
-    referred_by INTEGER,
-    is_admin INTEGER NOT NULL DEFAULT 0,
-    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-    FOREIGN KEY (referred_by) REFERENCES users(id)
-  );
-
-  CREATE TABLE IF NOT EXISTS settings (
-    key TEXT PRIMARY KEY,
-    value TEXT NOT NULL
-  );
-
-  CREATE TABLE IF NOT EXISTS deposits (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    user_id INTEGER NOT NULL,
-    method TEXT NOT NULL CHECK(method IN ('bKash', 'Nagad')),
-    assigned_number TEXT,
-    sender_number TEXT,
-    trx_id TEXT UNIQUE,
-    amount REAL NOT NULL CHECK(amount > 0),
-    status TEXT NOT NULL DEFAULT 'WAITING_NUMBER' CHECK(status IN ('WAITING_NUMBER', 'NUMBER_SENT', 'PENDING', 'APPROVED', 'REJECTED')),
-    reviewed_by INTEGER,
-    reviewed_at DATETIME,
-    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-    FOREIGN KEY (user_id) REFERENCES users(id),
-    FOREIGN KEY (reviewed_by) REFERENCES users(id)
-  );
-
-  CREATE TABLE IF NOT EXISTS withdrawals (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    user_id INTEGER NOT NULL,
-    method TEXT NOT NULL CHECK(method IN ('bKash', 'Nagad')),
-    account_number TEXT NOT NULL,
-    amount REAL NOT NULL CHECK(amount > 0),
-    status TEXT NOT NULL DEFAULT 'PENDING' CHECK(status IN ('PENDING', 'APPROVED', 'REJECTED')),
-    reviewed_by INTEGER,
-    reviewed_at DATETIME,
-    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-    FOREIGN KEY (user_id) REFERENCES users(id),
-    FOREIGN KEY (reviewed_by) REFERENCES users(id)
-  );
-
-  CREATE TABLE IF NOT EXISTS tasks (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    title TEXT NOT NULL,
-    description TEXT NOT NULL,
-    reward REAL NOT NULL CHECK(reward > 0)
-  );
-
-  CREATE TABLE IF NOT EXISTS task_claims (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    user_id INTEGER NOT NULL,
-    task_id INTEGER NOT NULL,
-    claimed_date TEXT NOT NULL,
-    reward REAL NOT NULL,
-    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-    UNIQUE(user_id, task_id, claimed_date),
-    FOREIGN KEY (user_id) REFERENCES users(id),
-    FOREIGN KEY (task_id) REFERENCES tasks(id)
-  );
-
-  CREATE TABLE IF NOT EXISTS transactions (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    user_id INTEGER NOT NULL,
-    type TEXT NOT NULL CHECK(type IN ('DEPOSIT', 'WITHDRAW', 'TASK_REWARD', 'REFERRAL_BONUS', 'WITHDRAW_REFUND')),
-    amount REAL NOT NULL,
-    status TEXT NOT NULL CHECK(status IN ('PENDING', 'APPROVED', 'REJECTED', 'COMPLETED')),
-    description TEXT NOT NULL,
-    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-    FOREIGN KEY (user_id) REFERENCES users(id)
-  );
-`);
-
-// Safe migration if older deposits table had NOT NULL on trx_id
-try {
-  const cols = db.prepare('PRAGMA table_info(deposits)').all();
-  const trxCol = cols.find((c) => c.name === 'trx_id');
-  if (trxCol && trxCol.notnull === 1) {
-    db.exec(`
-      ALTER TABLE deposits RENAME TO deposits_old;
-      CREATE TABLE deposits (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        user_id INTEGER NOT NULL,
-        method TEXT NOT NULL CHECK(method IN ('bKash', 'Nagad')),
-        assigned_number TEXT,
-        sender_number TEXT,
-        trx_id TEXT UNIQUE,
-        amount REAL NOT NULL CHECK(amount > 0),
-        status TEXT NOT NULL DEFAULT 'WAITING_NUMBER' CHECK(status IN ('WAITING_NUMBER', 'NUMBER_SENT', 'PENDING', 'APPROVED', 'REJECTED')),
-        reviewed_by INTEGER,
-        reviewed_at DATETIME,
-        created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-        FOREIGN KEY (user_id) REFERENCES users(id),
-        FOREIGN KEY (reviewed_by) REFERENCES users(id)
-      );
-      INSERT INTO deposits (id, user_id, method, sender_number, trx_id, amount, status, reviewed_by, reviewed_at, created_at)
-      SELECT id, user_id, method, sender_number, trx_id, amount, status, reviewed_by, reviewed_at, created_at FROM deposits_old;
-      DROP TABLE deposits_old;
-    `);
-  }
-} catch (e) {
-  console.error('Migration check:', e.message);
-}
-
-function seedDatabase() {
-  const adminExists = db.prepare('SELECT id FROM users WHERE is_admin = 1').get();
-  if (!adminExists) {
-    const hash = bcrypt.hashSync('Admin@1234', 10);
-    db.prepare(`
-      INSERT INTO users (name, phone, email, password_hash, balance, referral_code, is_admin)
-      VALUES (?, ?, ?, ?, 0, ?, 1)
-    `).run('System Admin', '01700000000', 'admin@myincome.demo', hash, 'MIADMIN1');
-  }
-
-  const setSetting = db.prepare('INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)');
-  setSetting.run('admin_whatsapp', '01700000000');
-  setSetting.run('bkash_number', '01700-000000');
-  setSetting.run('nagad_number', '01800-000000');
-
-  const taskCount = db.prepare('SELECT COUNT(*) AS count FROM tasks').get().count;
-  if (taskCount === 0) {
-    const insertTask = db.prepare('INSERT INTO tasks (title, description, reward) VALUES (?, ?, ?)');
-    insertTask.run('Daily Check-In', 'Open My Income and verify your active session today.', 25);
-    insertTask.run('Explore Demo Wallet', 'Review your wallet summary and transaction ledger.', 35);
-    insertTask.run('Share Referral Link', 'Copy your referral code to invite a demo friend.', 40);
-    insertTask.run('Complete Profile Review', 'Confirm your account security and mobile details.', 50);
-  }
-}
-seedDatabase();
-
-app.use(express.json());
-app.use(
-  session({
-    secret: SESSION_SECRET,
-    resave: false,
-    saveUninitialized: false,
-    cookie: { httpOnly: true, sameSite: 'lax', maxAge: 1000 * 60 * 60 * 12 }
-  })
-);
-app.use(express.static(path.join(__dirname, 'public')));
+const nowIso = () => new Date(Date.now() + 6 * 60 * 60 * 1000).toISOString().replace('T', ' ').slice(0, 19);
+const getTodayDateString = () => new Date(Date.now() + 6 * 60 * 60 * 1000).toISOString().slice(0, 10);
+const sortByNewest = (arr) => arr.sort((a, b) => (b.created_at_ms || 0) - (a.created_at_ms || 0));
 
 function generateReferralCode() {
   return 'MI' + crypto.randomBytes(3).toString('hex').toUpperCase();
 }
 
-function getTodayDateString() {
-  return new Date().toISOString().slice(0, 10);
-}
-
 function formatBdWhatsapp(raw) {
   let digits = String(raw || '').replace(/\D/g, '');
-  if (digits.startsWith('01') && digits.length === 11) {
-    digits = '88' + digits;
-  }
+  if (digits.startsWith('01') && digits.length === 11) digits = '88' + digits;
   return digits;
 }
 
@@ -212,27 +81,106 @@ function safePinCompare(inputPin, expectedPin) {
   return crypto.timingSafeEqual(a, b);
 }
 
-function requireUser(req, res, next) {
+async function seedDatabase() {
+  try {
+    const adminQuery = await db.collection('users').where('is_admin', '==', true).limit(1).get();
+    if (adminQuery.empty) {
+      const hash = bcrypt.hashSync(ADMIN_PASSWORD, 10);
+      const userRef = db.collection('users').doc();
+      await db.runTransaction(async (tx) => {
+        const emailLockRef = db.collection('email_locks').doc(ADMIN_EMAIL);
+        if (!(await tx.get(emailLockRef)).exists) {
+          tx.set(emailLockRef, { uid: userRef.id });
+          tx.set(userRef, {
+            id: userRef.id,
+            name: 'System Admin',
+            phone: '01700000000',
+            email: ADMIN_EMAIL,
+            password_hash: hash,
+            balance: 0,
+            referral_code: 'MIADMIN1',
+            referred_by: null,
+            is_admin: true,
+            created_at: nowIso(),
+            created_at_ms: Date.now()
+          });
+        }
+      });
+    }
+
+    const setRef = db.collection('settings').doc('main');
+    if (!(await setRef.get()).exists) {
+      await setRef.set({
+        admin_whatsapp: '01700000000',
+        bkash_number: '01700-000000',
+        nagad_number: '01800-000000'
+      });
+    }
+
+    const tasksSnap = await db.collection('tasks').limit(1).get();
+    if (tasksSnap.empty) {
+      const defaults = [
+        { title: 'Daily Check-In', description: 'Open My Income and verify your active session today.', reward: 25 },
+        { title: 'Explore Wallet', description: 'Review your wallet summary and transaction ledger.', reward: 35 },
+        { title: 'Share Referral Link', description: 'Copy your referral code to invite a friend.', reward: 40 },
+        { title: 'Complete Profile Review', description: 'Confirm your account security and mobile details.', reward: 50 }
+      ];
+      for (const t of defaults) {
+        const ref = db.collection('tasks').doc();
+        await ref.set({ id: ref.id, ...t, created_at_ms: Date.now() });
+      }
+    }
+  } catch (err) {
+    console.error('Seed error:', err.message);
+  }
+}
+seedDatabase();
+
+app.use(express.json());
+app.use(
+  session({
+    store: new FirestoreStore(),
+    secret: SESSION_SECRET,
+    resave: false,
+    saveUninitialized: false,
+    cookie: { httpOnly: true, sameSite: 'lax', maxAge: 1000 * 60 * 60 * 12 }
+  })
+);
+app.use(express.static(path.join(__dirname, 'public')));
+
+async function requireUser(req, res, next) {
   if (!req.session.userId) return res.status(401).json({ error: 'Please log in first.' });
-  const user = db.prepare('SELECT id, name, phone, email, balance, referral_code, is_admin, created_at FROM users WHERE id = ?').get(req.session.userId);
-  if (!user) return res.status(401).json({ error: 'Session expired. Please log in again.' });
-  req.user = user;
+  const snap = await db.collection('users').doc(String(req.session.userId)).get();
+  if (!snap.exists) return res.status(401).json({ error: 'Session expired. Please log in again.' });
+  const u = snap.data();
+  req.user = {
+    id: snap.id,
+    name: u.name,
+    phone: u.phone,
+    email: u.email,
+    balance: Number(u.balance || 0),
+    referral_code: u.referral_code,
+    is_admin: Boolean(u.is_admin),
+    created_at: u.created_at
+  };
   next();
 }
 
-function requireAdmin(req, res, next) {
+async function requireAdmin(req, res, next) {
   if (!req.session.adminCandidateId || req.session.adminVerified !== true) {
     return res.status(403).json({ error: 'Admin authentication and 6-digit verification required.' });
   }
-  const admin = db.prepare('SELECT id, name, email, is_admin FROM users WHERE id = ? AND is_admin = 1').get(req.session.adminCandidateId);
-  if (!admin) return res.status(403).json({ error: 'Unauthorized admin account.' });
-  req.admin = admin;
+  const snap = await db.collection('users').doc(String(req.session.adminCandidateId)).get();
+  if (!snap.exists || !snap.data().is_admin) {
+    return res.status(403).json({ error: 'Unauthorized admin account.' });
+  }
+  req.admin = { id: snap.id, name: snap.data().name, email: snap.data().email };
   next();
 }
 
 // ==================== AUTH ====================
 
-app.post('/api/auth/register', (req, res) => {
+app.post('/api/auth/register', async (req, res) => {
   const { name, phone, email, password, referralCode } = req.body;
   if (!name || !phone || !email || !password) return res.status(400).json({ error: 'All fields are required.' });
   if (String(password).length < 6) return res.status(400).json({ error: 'Password must be at least 6 characters.' });
@@ -242,50 +190,81 @@ app.post('/api/auth/register', (req, res) => {
   const cleanName = String(name).trim();
 
   try {
-    const userId = runTx(() => {
-      let referrer = null;
-      if (referralCode && String(referralCode).trim()) {
-        referrer = db.prepare('SELECT id, name FROM users WHERE referral_code = ?').get(String(referralCode).trim().toUpperCase());
-        if (!referrer) throw new Error('INVALID_REFERRAL');
-      }
-      const passwordHash = bcrypt.hashSync(password, 10);
-      let newRefCode = generateReferralCode();
-      while (db.prepare('SELECT id FROM users WHERE referral_code = ?').get(newRefCode)) {
-        newRefCode = generateReferralCode();
-      }
-      const info = db.prepare(`
-        INSERT INTO users (name, phone, email, password_hash, balance, referral_code, referred_by)
-        VALUES (?, ?, ?, ?, 0, ?, ?)
-      `).run(cleanName, cleanPhone, normalizedEmail, passwordHash, newRefCode, referrer ? referrer.id : null);
-      const newUserId = Number(info.lastInsertRowid);
+    let referrerId = null;
+    if (referralCode && String(referralCode).trim()) {
+      const refQ = await db.collection('users')
+        .where('referral_code', '==', String(referralCode).trim().toUpperCase())
+        .limit(1).get();
+      if (refQ.empty) return res.status(400).json({ error: 'Invalid referral code.' });
+      referrerId = refQ.docs[0].id;
+    }
 
-      if (referrer) {
-        const bonus = 50;
-        db.prepare('UPDATE users SET balance = balance + ? WHERE id = ?').run(bonus, referrer.id);
-        db.prepare(`
-          INSERT INTO transactions (user_id, type, amount, status, description)
-          VALUES (?, 'REFERRAL_BONUS', ?, 'COMPLETED', ?)
-        `).run(referrer.id, bonus, `Demo referral bonus for inviting ${cleanName}`);
+    const userRef = db.collection('users').doc();
+    const emailLockRef = db.collection('email_locks').doc(normalizedEmail);
+    const passwordHash = bcrypt.hashSync(password, 10);
+    const newRefCode = generateReferralCode();
+    const ms = Date.now();
+    const iso = nowIso();
+
+    await db.runTransaction(async (tx) => {
+      if ((await tx.get(emailLockRef)).exists) throw new Error('EMAIL_EXISTS');
+
+      let refDocSnap = null;
+      if (referrerId) {
+        refDocSnap = await tx.get(db.collection('users').doc(referrerId));
       }
-      return newUserId;
+
+      tx.set(emailLockRef, { uid: userRef.id });
+      tx.set(userRef, {
+        id: userRef.id,
+        name: cleanName,
+        phone: cleanPhone,
+        email: normalizedEmail,
+        password_hash: passwordHash,
+        balance: 0,
+        referral_code: newRefCode,
+        referred_by: referrerId,
+        is_admin: false,
+        created_at: iso,
+        created_at_ms: ms
+      });
+
+      if (refDocSnap && refDocSnap.exists) {
+        const bonus = 50;
+        const oldBal = Number(refDocSnap.data().balance || 0);
+        tx.update(refDocSnap.ref, { balance: oldBal + bonus });
+        const txRef = db.collection('transactions').doc();
+        tx.set(txRef, {
+          id: txRef.id,
+          user_id: referrerId,
+          type: 'REFERRAL_BONUS',
+          amount: bonus,
+          status: 'COMPLETED',
+          description: `Referral bonus for inviting ${cleanName}`,
+          created_at: iso,
+          created_at_ms: ms
+        });
+      }
     });
-    req.session.userId = userId;
+
+    req.session.userId = userRef.id;
     res.status(201).json({ message: 'Registration successful!' });
   } catch (err) {
-    if (err.message === 'INVALID_REFERRAL') return res.status(400).json({ error: 'Invalid referral code.' });
-    if (isUniqueError(err)) return res.status(409).json({ error: 'Email already exists.' });
+    if (err.message === 'EMAIL_EXISTS') return res.status(409).json({ error: 'Email already exists.' });
+    console.error(err);
     res.status(500).json({ error: 'Registration failed.' });
   }
 });
 
-app.post('/api/auth/login', (req, res) => {
+app.post('/api/auth/login', async (req, res) => {
   const { email, password } = req.body;
   if (!email || !password) return res.status(400).json({ error: 'Email and password are required.' });
-  const user = db.prepare('SELECT * FROM users WHERE email = ?').get(String(email).trim().toLowerCase());
-  if (!user || !bcrypt.compareSync(password, user.password_hash)) {
+
+  const q = await db.collection('users').where('email', '==', String(email).trim().toLowerCase()).limit(1).get();
+  if (q.empty || !bcrypt.compareSync(String(password), q.docs[0].data().password_hash)) {
     return res.status(401).json({ error: 'Invalid email or password.' });
   }
-  req.session.userId = Number(user.id);
+  req.session.userId = q.docs[0].id;
   res.json({ message: 'Logged in successfully.' });
 });
 
@@ -296,177 +275,260 @@ app.post('/api/auth/logout', (req, res) => {
 
 // ==================== USER ROUTES ====================
 
-app.get('/api/me', requireUser, (req, res) => {
-  const stats = db.prepare(`
-    SELECT
-      COALESCE(SUM(CASE WHEN type = 'DEPOSIT' AND status = 'APPROVED' THEN amount ELSE 0 END), 0) AS total_deposited,
-      COALESCE(SUM(CASE WHEN type = 'TASK_REWARD' AND status = 'COMPLETED' THEN amount ELSE 0 END), 0) AS total_tasks,
-      COALESCE(SUM(CASE WHEN type = 'REFERRAL_BONUS' AND status = 'COMPLETED' THEN amount ELSE 0 END), 0) AS total_referrals,
-      COALESCE(SUM(CASE WHEN type = 'WITHDRAW' AND status = 'APPROVED' THEN amount ELSE 0 END), 0) AS total_withdrawn
-    FROM transactions WHERE user_id = ?
-  `).get(req.user.id);
+app.get('/api/me', requireUser, async (req, res) => {
+  const [txSnap, depSnap] = await Promise.all([
+    db.collection('transactions').where('user_id', '==', req.user.id).get(),
+    db.collection('deposits').where('user_id', '==', req.user.id).get()
+  ]);
 
-  const pendingDeposits = db
-    .prepare("SELECT COALESCE(SUM(amount), 0) AS total FROM deposits WHERE user_id = ? AND status IN ('WAITING_NUMBER', 'NUMBER_SENT', 'PENDING')")
-    .get(req.user.id).total;
+  let total_deposited = 0, total_tasks = 0, total_referrals = 0, total_withdrawn = 0, pending_deposits = 0;
+  txSnap.forEach((d) => {
+    const t = d.data();
+    if (t.type === 'DEPOSIT' && t.status === 'APPROVED') total_deposited += Number(t.amount || 0);
+    if (t.type === 'TASK_REWARD' && t.status === 'COMPLETED') total_tasks += Number(t.amount || 0);
+    if (t.type === 'REFERRAL_BONUS' && t.status === 'COMPLETED') total_referrals += Number(t.amount || 0);
+    if (t.type === 'WITHDRAW' && t.status === 'APPROVED') total_withdrawn += Number(t.amount || 0);
+  });
+  depSnap.forEach((d) => {
+    const dep = d.data();
+    if (['WAITING_NUMBER', 'NUMBER_SENT', 'PENDING'].includes(dep.status)) pending_deposits += Number(dep.amount || 0);
+  });
 
-  res.json({ user: req.user, stats: { ...stats, pending_deposits: pendingDeposits } });
+  res.json({
+    user: req.user,
+    stats: { total_deposited, total_tasks, total_referrals, total_withdrawn, pending_deposits }
+  });
 });
 
-// Step 1: User requests deposit -> Creates WAITING_NUMBER row & returns WhatsApp link
-app.post('/api/deposits/request', requireUser, (req, res) => {
+app.post('/api/deposits/request', requireUser, async (req, res) => {
   const { method, amount } = req.body;
   const numAmount = Number(amount);
 
   if (!['bKash', 'Nagad'].includes(method)) return res.status(400).json({ error: 'Select bKash or Nagad.' });
   if (!Number.isFinite(numAmount) || numAmount < 50 || numAmount > 100000) {
-    return res.status(400).json({ error: 'Deposit amount must be between 50 and 100,000 Demo BDT.' });
+    return res.status(400).json({ error: 'Deposit amount must be between 50 and 100,000 BDT.' });
   }
 
-  const info = db.prepare(`
-    INSERT INTO deposits (user_id, method, amount, status)
-    VALUES (?, ?, ?, 'WAITING_NUMBER')
-  `).run(req.user.id, method, numAmount);
+  const depRef = db.collection('deposits').doc();
+  const shortCode = 'D' + Date.now().toString().slice(-6);
+  await depRef.set({
+    id: depRef.id,
+    short_id: shortCode,
+    user_id: req.user.id,
+    user_name: req.user.name,
+    user_email: req.user.email,
+    user_phone: req.user.phone,
+    method,
+    assigned_number: null,
+    sender_number: null,
+    trx_id: null,
+    amount: numAmount,
+    status: 'WAITING_NUMBER',
+    created_at: nowIso(),
+    created_at_ms: Date.now()
+  });
 
-  const depositId = Number(info.lastInsertRowid);
-  const rawWa = db.prepare("SELECT value FROM settings WHERE key = 'admin_whatsapp'").get()?.value || '';
-  const waDigits = formatBdWhatsapp(rawWa);
-
-  const msg = `Assalamu Alaikum Admin,\nI want to deposit in My Income.\nRequest ID: #${depositId}\nName: ${req.user.name}\nPhone: ${req.user.phone}\nMethod: ${method}\nAmount: ${numAmount} Demo BDT\nPlease give me your ${method} number.`;
+  const setSnap = await db.collection('settings').doc('main').get();
+  const waDigits = formatBdWhatsapp(setSnap.data()?.admin_whatsapp || '');
+  const msg = `Assalamu Alaikum Admin,\nI want to deposit in My Income.\nRequest ID: #${shortCode}\nName: ${req.user.name}\nPhone: ${req.user.phone}\nMethod: ${method}\nAmount: ${numAmount} BDT\nPlease give me your ${method} number.`;
   const whatsappUrl = `https://wa.me/${waDigits}?text=${encodeURIComponent(msg)}`;
 
   res.status(201).json({
-    depositId,
+    depositId: depRef.id,
+    shortId: shortCode,
     whatsappUrl,
     message: 'Request created! Tap the WhatsApp button to message Admin and get the payment number.'
   });
 });
 
-// Step 2: User submits Sender Number & TrxID after sending money (Still NEVER adds balance!)
-app.post('/api/deposits/:id/submit-trx', requireUser, (req, res) => {
-  const depositId = Number(req.params.id);
+app.post('/api/deposits/:id/submit-trx', requireUser, async (req, res) => {
+  const depositId = String(req.params.id);
   const { sender_number, trx_id } = req.body;
 
-  if (!sender_number || String(sender_number).trim().length < 8) {
-    return res.status(400).json({ error: 'Enter a valid sender number.' });
-  }
-  if (!trx_id || String(trx_id).trim().length < 4) {
-    return res.status(400).json({ error: 'Enter a valid Transaction ID.' });
-  }
+  if (!sender_number || String(sender_number).trim().length < 8) return res.status(400).json({ error: 'Enter a valid sender number.' });
+  if (!trx_id || String(trx_id).trim().length < 4) return res.status(400).json({ error: 'Enter a valid Transaction ID.' });
 
-  const cleanTrxId = String(trx_id).trim().toUpperCase();
+  const cleanTrxId = String(trx_id).trim().toUpperCase().replace(/\//g, '_');
   const cleanSender = String(sender_number).trim();
 
   try {
-    runTx(() => {
-      const upd = db.prepare(`
-        UPDATE deposits
-        SET sender_number = ?, trx_id = ?, status = 'PENDING'
-        WHERE id = ? AND user_id = ? AND status IN ('WAITING_NUMBER', 'NUMBER_SENT')
-      `).run(cleanSender, cleanTrxId, depositId, req.user.id);
+    await db.runTransaction(async (tx) => {
+      const depRef = db.collection('deposits').doc(depositId);
+      const lockRef = db.collection('trx_locks').doc(cleanTrxId);
+      const [depSnap, lockSnap] = await Promise.all([tx.get(depRef), tx.get(lockRef)]);
 
-      if (Number(upd.changes) !== 1) throw new Error('NOT_ELIGIBLE');
+      if (!depSnap.exists) throw new Error('NOT_ELIGIBLE');
+      const dep = depSnap.data();
+      if (dep.user_id !== req.user.id || !['WAITING_NUMBER', 'NUMBER_SENT'].includes(dep.status)) {
+        throw new Error('NOT_ELIGIBLE');
+      }
+      if (lockSnap.exists) throw new Error('DUPLICATE_TRX');
 
-      const dep = db.prepare('SELECT * FROM deposits WHERE id = ?').get(depositId);
-      db.prepare(`
-        INSERT INTO transactions (user_id, type, amount, status, description)
-        VALUES (?, 'DEPOSIT', ?, 'PENDING', ?)
-      `).run(req.user.id, dep.amount, `${dep.method} deposit #${depositId} (TrxID: ${cleanTrxId}) - Awaiting Admin Approval`);
+      tx.set(lockRef, { depositId, userId: req.user.id });
+      tx.update(depRef, { sender_number: cleanSender, trx_id: cleanTrxId, status: 'PENDING' });
+
+      const txRef = db.collection('transactions').doc();
+      tx.set(txRef, {
+        id: txRef.id,
+        user_id: req.user.id,
+        type: 'DEPOSIT',
+        amount: dep.amount,
+        status: 'PENDING',
+        description: `${dep.method} deposit #${dep.short_id || depositId} (TrxID: ${cleanTrxId}) - Awaiting Admin Approval`,
+        created_at: nowIso(),
+        created_at_ms: Date.now()
+      });
     });
 
     res.json({ message: 'TrxID submitted! Balance will be added after Admin verifies and approves it.' });
   } catch (err) {
-    if (isUniqueError(err)) return res.status(409).json({ error: 'This Transaction ID has already been submitted.' });
+    if (err.message === 'DUPLICATE_TRX') return res.status(409).json({ error: 'This Transaction ID has already been submitted.' });
     if (err.message === 'NOT_ELIGIBLE') return res.status(400).json({ error: 'Deposit request not found or already submitted.' });
     res.status(500).json({ error: 'Could not submit TrxID.' });
   }
 });
 
-app.get('/api/deposits', requireUser, (req, res) => {
-  const rows = db
-    .prepare('SELECT id, method, assigned_number, sender_number, trx_id, amount, status, created_at FROM deposits WHERE user_id = ? ORDER BY id DESC')
-    .all(req.user.id);
-  const rawWa = db.prepare("SELECT value FROM settings WHERE key = 'admin_whatsapp'").get()?.value || '';
-  res.json({ deposits: rows, adminWhatsappDigits: formatBdWhatsapp(rawWa) });
+app.get('/api/deposits', requireUser, async (req, res) => {
+  const [depSnap, setSnap] = await Promise.all([
+    db.collection('deposits').where('user_id', '==', req.user.id).get(),
+    db.collection('settings').doc('main').get()
+  ]);
+  const deposits = sortByNewest(depSnap.docs.map((d) => ({ id: d.id, ...d.data() })));
+  const waDigits = formatBdWhatsapp(setSnap.data()?.admin_whatsapp || '');
+  res.json({ deposits, adminWhatsappDigits: waDigits });
 });
 
-// Withdrawals
-app.post('/api/withdrawals', requireUser, (req, res) => {
+app.post('/api/withdrawals', requireUser, async (req, res) => {
   const { method, account_number, amount } = req.body;
   const numAmount = Number(amount);
 
   if (!['bKash', 'Nagad'].includes(method)) return res.status(400).json({ error: 'Select bKash or Nagad.' });
   if (!account_number || String(account_number).trim().length < 8) return res.status(400).json({ error: 'Enter a valid account number.' });
   if (!Number.isFinite(numAmount) || numAmount < 100 || numAmount > 50000) {
-    return res.status(400).json({ error: 'Withdrawal amount must be between 100 and 50,000 Demo BDT.' });
+    return res.status(400).json({ error: 'Withdrawal amount must be between 100 and 50,000 BDT.' });
   }
 
   const cleanAcc = String(account_number).trim();
   try {
-    runTx(() => {
-      const upd = db.prepare('UPDATE users SET balance = balance - ? WHERE id = ? AND balance >= ?').run(numAmount, req.user.id, numAmount);
-      if (Number(upd.changes) !== 1) throw new Error('INSUFFICIENT_BALANCE');
+    await db.runTransaction(async (tx) => {
+      const userRef = db.collection('users').doc(req.user.id);
+      const userSnap = await tx.get(userRef);
+      const bal = Number(userSnap.data()?.balance || 0);
+      if (bal < numAmount) throw new Error('INSUFFICIENT_BALANCE');
 
-      db.prepare('INSERT INTO withdrawals (user_id, method, account_number, amount, status) VALUES (?, ?, ?, ?, \'PENDING\')')
-        .run(req.user.id, method, cleanAcc, numAmount);
-      db.prepare("INSERT INTO transactions (user_id, type, amount, status, description) VALUES (?, 'WITHDRAW', ?, 'PENDING', ?)")
-        .run(req.user.id, numAmount, `${method} demo withdrawal to ${cleanAcc} - Pending Review`);
+      tx.update(userRef, { balance: bal - numAmount });
+      const wdRef = db.collection('withdrawals').doc();
+      const ms = Date.now();
+      const iso = nowIso();
+
+      tx.set(wdRef, {
+        id: wdRef.id,
+        user_id: req.user.id,
+        user_name: req.user.name,
+        user_email: req.user.email,
+        method,
+        account_number: cleanAcc,
+        amount: numAmount,
+        status: 'PENDING',
+        created_at: iso,
+        created_at_ms: ms
+      });
+
+      const txRef = db.collection('transactions').doc();
+      tx.set(txRef, {
+        id: txRef.id,
+        user_id: req.user.id,
+        type: 'WITHDRAW',
+        amount: numAmount,
+        status: 'PENDING',
+        description: `${method} withdrawal to ${cleanAcc} - Pending Review`,
+        created_at: iso,
+        created_at_ms: ms
+      });
     });
     res.status(201).json({ message: 'Withdrawal request submitted for admin review.' });
   } catch (err) {
-    if (err.message === 'INSUFFICIENT_BALANCE') return res.status(400).json({ error: 'Insufficient demo wallet balance.' });
+    if (err.message === 'INSUFFICIENT_BALANCE') return res.status(400).json({ error: 'Insufficient wallet balance.' });
     res.status(500).json({ error: 'Could not submit withdrawal request.' });
   }
 });
 
-app.get('/api/withdrawals', requireUser, (req, res) => {
-  const rows = db.prepare('SELECT id, method, account_number, amount, status, created_at FROM withdrawals WHERE user_id = ? ORDER BY id DESC').all(req.user.id);
-  res.json({ withdrawals: rows });
+app.get('/api/withdrawals', requireUser, async (req, res) => {
+  const snap = await db.collection('withdrawals').where('user_id', '==', req.user.id).get();
+  res.json({ withdrawals: sortByNewest(snap.docs.map((d) => ({ id: d.id, ...d.data() }))) });
 });
 
-// Daily Tasks
-app.get('/api/tasks', requireUser, (req, res) => {
+app.get('/api/tasks', requireUser, async (req, res) => {
   const today = getTodayDateString();
-  const tasks = db.prepare(`
-    SELECT t.id, t.title, t.description, t.reward,
-      CASE WHEN tc.id IS NOT NULL THEN 1 ELSE 0 END AS claimed_today
-    FROM tasks t
-    LEFT JOIN task_claims tc ON tc.task_id = t.id AND tc.user_id = ? AND tc.claimed_date = ?
-    ORDER BY t.id ASC
-  `).all(req.user.id, today);
+  const [tasksSnap, claimsSnap] = await Promise.all([
+    db.collection('tasks').get(),
+    db.collection('task_claims').where('user_id', '==', req.user.id).where('claimed_date', '==', today).get()
+  ]);
+  const claimedSet = new Set(claimsSnap.docs.map((d) => d.data().task_id));
+  const tasks = tasksSnap.docs.map((d) => ({ id: d.id, ...d.data(), claimed_today: claimedSet.has(d.id) ? 1 : 0 }));
   res.json({ tasks });
 });
 
-app.post('/api/tasks/:id/claim', requireUser, (req, res) => {
-  const taskId = Number(req.params.id);
+app.post('/api/tasks/:id/claim', requireUser, async (req, res) => {
+  const taskId = String(req.params.id);
   const today = getTodayDateString();
-  const task = db.prepare('SELECT * FROM tasks WHERE id = ?').get(taskId);
-  if (!task) return res.status(404).json({ error: 'Task not found.' });
+  const claimId = `${req.user.id}_${taskId}_${today}`;
 
   try {
-    runTx(() => {
-      db.prepare('INSERT INTO task_claims (user_id, task_id, claimed_date, reward) VALUES (?, ?, ?, ?)').run(req.user.id, task.id, today, task.reward);
-      db.prepare('UPDATE users SET balance = balance + ? WHERE id = ?').run(task.reward, req.user.id);
-      db.prepare("INSERT INTO transactions (user_id, type, amount, status, description) VALUES (?, 'TASK_REWARD', ?, 'COMPLETED', ?)")
-        .run(req.user.id, task.reward, `Daily task completed: ${task.title}`);
+    let reward = 0;
+    let title = '';
+    await db.runTransaction(async (tx) => {
+      const taskRef = db.collection('tasks').doc(taskId);
+      const claimRef = db.collection('task_claims').doc(claimId);
+      const userRef = db.collection('users').doc(req.user.id);
+      const [taskSnap, claimSnap, userSnap] = await Promise.all([tx.get(taskRef), tx.get(claimRef), tx.get(userRef)]);
+
+      if (!taskSnap.exists) throw new Error('NOT_FOUND');
+      if (claimSnap.exists) throw new Error('ALREADY_CLAIMED');
+
+      const task = taskSnap.data();
+      reward = Number(task.reward);
+      title = task.title;
+      const bal = Number(userSnap.data()?.balance || 0);
+      const ms = Date.now();
+      const iso = nowIso();
+
+      tx.set(claimRef, { user_id: req.user.id, task_id: taskId, claimed_date: today, reward, created_at: iso });
+      tx.update(userRef, { balance: bal + reward });
+      const txRef = db.collection('transactions').doc();
+      tx.set(txRef, {
+        id: txRef.id,
+        user_id: req.user.id,
+        type: 'TASK_REWARD',
+        amount: reward,
+        status: 'COMPLETED',
+        description: `Daily task completed: ${title}`,
+        created_at: iso,
+        created_at_ms: ms
+      });
     });
-    res.json({ message: `+${task.reward} Demo BDT added for "${task.title}"!` });
+    res.json({ message: `+${reward} BDT added for "${title}"!` });
   } catch (err) {
-    if (isUniqueError(err)) return res.status(409).json({ error: 'Already claimed today.' });
+    if (err.message === 'NOT_FOUND') return res.status(404).json({ error: 'Task not found.' });
+    if (err.message === 'ALREADY_CLAIMED') return res.status(409).json({ error: 'Already claimed today.' });
     res.status(500).json({ error: 'Failed to claim task reward.' });
   }
 });
 
-// Referrals & History
-app.get('/api/referrals', requireUser, (req, res) => {
-  const invited = db.prepare('SELECT name, created_at FROM users WHERE referred_by = ? ORDER BY id DESC').all(req.user.id);
-  const bonusTotal = db.prepare("SELECT COALESCE(SUM(amount), 0) AS total FROM transactions WHERE user_id = ? AND type = 'REFERRAL_BONUS'").get(req.user.id).total;
-  res.json({ referral_code: req.user.referral_code, invited_count: invited.length, total_bonus: bonusTotal, invited_users: invited });
+app.get('/api/referrals', requireUser, async (req, res) => {
+  const [invSnap, txSnap] = await Promise.all([
+    db.collection('users').where('referred_by', '==', req.user.id).get(),
+    db.collection('transactions').where('user_id', '==', req.user.id).where('type', '==', 'REFERRAL_BONUS').get()
+  ]);
+  let total_bonus = 0;
+  txSnap.forEach((d) => { total_bonus += Number(d.data().amount || 0); });
+  const invited_users = sortByNewest(invSnap.docs.map((d) => ({ name: d.data().name, created_at: d.data().created_at, created_at_ms: d.data().created_at_ms })));
+  res.json({ referral_code: req.user.referral_code, invited_count: invited_users.length, total_bonus, invited_users });
 });
 
-app.get('/api/transactions', requireUser, (req, res) => {
-  const rows = db.prepare('SELECT id, type, amount, status, description, created_at FROM transactions WHERE user_id = ? ORDER BY id DESC LIMIT 100').all(req.user.id);
-  res.json({ transactions: rows });
+app.get('/api/transactions', requireUser, async (req, res) => {
+  const snap = await db.collection('transactions').where('user_id', '==', req.user.id).get();
+  res.json({ transactions: sortByNewest(snap.docs.map((d) => ({ id: d.id, ...d.data() }))).slice(0, 100) });
 });
 
 // ==================== ADMIN ROUTES ====================
@@ -475,13 +537,13 @@ app.get('/api/admin/status', (req, res) => {
   res.json({ hasCandidate: Boolean(req.session.adminCandidateId), verified: Boolean(req.session.adminVerified) });
 });
 
-app.post('/api/admin/login', (req, res) => {
+app.post('/api/admin/login', async (req, res) => {
   const { email, password } = req.body;
-  const admin = db.prepare('SELECT * FROM users WHERE email = ? AND is_admin = 1').get(String(email || '').trim().toLowerCase());
-  if (!admin || !bcrypt.compareSync(String(password || ''), admin.password_hash)) {
+  const q = await db.collection('users').where('email', '==', String(email || '').trim().toLowerCase()).where('is_admin', '==', true).limit(1).get();
+  if (q.empty || !bcrypt.compareSync(String(password || ''), q.docs[0].data().password_hash)) {
     return res.status(401).json({ error: 'Invalid admin credentials.' });
   }
-  req.session.adminCandidateId = Number(admin.id);
+  req.session.adminCandidateId = q.docs[0].id;
   req.session.adminVerified = false;
   res.json({ message: 'Enter the 6-digit admin verification code.' });
 });
@@ -502,91 +564,105 @@ app.post('/api/admin/logout', (req, res) => {
   res.json({ message: 'Admin locked.' });
 });
 
-app.get('/api/admin/dashboard', requireAdmin, (req, res) => {
-  const deposits = db.prepare(`
-    SELECT d.*, u.name AS user_name, u.email AS user_email, u.phone AS user_phone
-    FROM deposits d JOIN users u ON u.id = d.user_id
-    ORDER BY CASE WHEN d.status IN ('PENDING', 'WAITING_NUMBER', 'NUMBER_SENT') THEN 0 ELSE 1 END, d.id DESC
-    LIMIT 100
-  `).all();
+app.get('/api/admin/dashboard', requireAdmin, async (req, res) => {
+  const [usersSnap, depSnap, wdSnap, setSnap] = await Promise.all([
+    db.collection('users').where('is_admin', '==', false).get(),
+    db.collection('deposits').orderBy('created_at_ms', 'desc').limit(100).get(),
+    db.collection('withdrawals').orderBy('created_at_ms', 'desc').limit(100).get(),
+    db.collection('settings').doc('main').get()
+  ]);
 
-  const withdrawals = db.prepare(`
-    SELECT w.*, u.name AS user_name, u.email AS user_email
-    FROM withdrawals w JOIN users u ON u.id = w.user_id
-    ORDER BY CASE WHEN w.status = 'PENDING' THEN 0 ELSE 1 END, w.id DESC
-    LIMIT 100
-  `).all();
-
-  const getSet = (k) => db.prepare('SELECT value FROM settings WHERE key = ?').get(k)?.value || '';
-  const counts = {
-    total_users: db.prepare('SELECT COUNT(*) AS c FROM users WHERE is_admin = 0').get().c,
-    pending_deposits: db.prepare("SELECT COUNT(*) AS c FROM deposits WHERE status IN ('WAITING_NUMBER', 'NUMBER_SENT', 'PENDING')").get().c,
-    pending_withdrawals: db.prepare("SELECT COUNT(*) AS c FROM withdrawals WHERE status = 'PENDING'").get().c
-  };
+  const deposits = depSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+  const withdrawals = wdSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
 
   res.json({
-    counts,
+    counts: {
+      total_users: usersSnap.size,
+      pending_deposits: deposits.filter((d) => ['WAITING_NUMBER', 'NUMBER_SENT', 'PENDING'].includes(d.status)).length,
+      pending_withdrawals: withdrawals.filter((w) => w.status === 'PENDING').length
+    },
     deposits,
     withdrawals,
-    payment_numbers: {
-      admin_whatsapp: getSet('admin_whatsapp'),
-      bkash_number: getSet('bkash_number'),
-      nagad_number: getSet('nagad_number')
-    }
+    payment_numbers: setSnap.data() || { admin_whatsapp: '', bkash_number: '', nagad_number: '' }
   });
 });
 
-// Admin assigns payment number to a user's deposit request
-app.post('/api/admin/deposits/:id/assign-number', requireAdmin, (req, res) => {
-  const depositId = Number(req.params.id);
+app.post('/api/admin/deposits/:id/assign-number', requireAdmin, async (req, res) => {
+  const depositId = String(req.params.id);
   const num = String(req.body.assigned_number || '').trim();
   if (num.length < 8) return res.status(400).json({ error: 'Enter a valid payment number.' });
 
-  const upd = db.prepare(`
-    UPDATE deposits SET assigned_number = ?, status = 'NUMBER_SENT'
-    WHERE id = ? AND status IN ('WAITING_NUMBER', 'NUMBER_SENT')
-  `).run(num, depositId);
-
-  if (Number(upd.changes) !== 1) {
-    return res.status(409).json({ error: 'Cannot assign number in current deposit status.' });
+  try {
+    await db.runTransaction(async (tx) => {
+      const ref = db.collection('deposits').doc(depositId);
+      const snap = await tx.get(ref);
+      if (!snap.exists || !['WAITING_NUMBER', 'NUMBER_SENT'].includes(snap.data().status)) {
+        throw new Error('INVALID_STATE');
+      }
+      tx.update(ref, { assigned_number: num, status: 'NUMBER_SENT' });
+    });
+    res.json({ message: 'Payment number sent to user.' });
+  } catch {
+    res.status(409).json({ error: 'Cannot assign number in current deposit status.' });
   }
-  res.json({ message: 'Payment number sent to user.' });
 });
 
-// Admin approves deposit (STRICTLY prevents duplicate approvals & requires PENDING with TrxID)
-app.post('/api/admin/deposits/:id/approve', requireAdmin, (req, res) => {
-  const depositId = Number(req.params.id);
+app.post('/api/admin/deposits/:id/approve', requireAdmin, async (req, res) => {
+  const depositId = String(req.params.id);
   try {
-    runTx(() => {
-      const upd = db.prepare(`
-        UPDATE deposits SET status = 'APPROVED', reviewed_by = ?, reviewed_at = CURRENT_TIMESTAMP
-        WHERE id = ? AND status = 'PENDING' AND trx_id IS NOT NULL
-      `).run(req.admin.id, depositId);
+    await db.runTransaction(async (tx) => {
+      const depRef = db.collection('deposits').doc(depositId);
+      const depSnap = await tx.get(depRef);
+      if (!depSnap.exists) throw new Error('ALREADY_PROCESSED');
+      const d = depSnap.data();
+      if (d.status !== 'PENDING' || !d.trx_id) throw new Error('ALREADY_PROCESSED');
 
-      if (Number(upd.changes) !== 1) throw new Error('ALREADY_PROCESSED');
-      const d = db.prepare('SELECT * FROM deposits WHERE id = ?').get(depositId);
-      db.prepare('UPDATE users SET balance = balance + ? WHERE id = ?').run(d.amount, d.user_id);
-      db.prepare("INSERT INTO transactions (user_id, type, amount, status, description) VALUES (?, 'DEPOSIT', ?, 'APPROVED', ?)")
-        .run(d.user_id, d.amount, `${d.method} deposit approved by Admin (TrxID: ${d.trx_id})`);
+      const userRef = db.collection('users').doc(d.user_id);
+      const userSnap = await tx.get(userRef);
+      const newBal = Number(userSnap.data()?.balance || 0) + Number(d.amount);
+
+      tx.update(depRef, { status: 'APPROVED', reviewed_by: req.admin.id, reviewed_at: nowIso() });
+      tx.update(userRef, { balance: newBal });
+      const txRef = db.collection('transactions').doc();
+      tx.set(txRef, {
+        id: txRef.id,
+        user_id: d.user_id,
+        type: 'DEPOSIT',
+        amount: d.amount,
+        status: 'APPROVED',
+        description: `${d.method} deposit approved by Admin (TrxID: ${d.trx_id})`,
+        created_at: nowIso(),
+        created_at_ms: Date.now()
+      });
     });
-    res.json({ message: 'Deposit approved and demo balance credited.' });
+    res.json({ message: 'Deposit approved and balance credited.' });
   } catch {
     res.status(409).json({ error: 'Deposit already processed or user has not submitted TrxID yet.' });
   }
 });
 
-app.post('/api/admin/deposits/:id/reject', requireAdmin, (req, res) => {
-  const depositId = Number(req.params.id);
+app.post('/api/admin/deposits/:id/reject', requireAdmin, async (req, res) => {
+  const depositId = String(req.params.id);
   try {
-    runTx(() => {
-      const upd = db.prepare(`
-        UPDATE deposits SET status = 'REJECTED', reviewed_by = ?, reviewed_at = CURRENT_TIMESTAMP
-        WHERE id = ? AND status IN ('WAITING_NUMBER', 'NUMBER_SENT', 'PENDING')
-      `).run(req.admin.id, depositId);
-      if (Number(upd.changes) !== 1) throw new Error('ALREADY_PROCESSED');
-      const d = db.prepare('SELECT * FROM deposits WHERE id = ?').get(depositId);
-      db.prepare("INSERT INTO transactions (user_id, type, amount, status, description) VALUES (?, 'DEPOSIT', ?, 'REJECTED', ?)")
-        .run(d.user_id, d.amount, `${d.method} deposit request #${d.id} rejected by Admin`);
+    await db.runTransaction(async (tx) => {
+      const depRef = db.collection('deposits').doc(depositId);
+      const depSnap = await tx.get(depRef);
+      if (!depSnap.exists || !['WAITING_NUMBER', 'NUMBER_SENT', 'PENDING'].includes(depSnap.data().status)) {
+        throw new Error('ALREADY_PROCESSED');
+      }
+      const d = depSnap.data();
+      tx.update(depRef, { status: 'REJECTED', reviewed_by: req.admin.id, reviewed_at: nowIso() });
+      const txRef = db.collection('transactions').doc();
+      tx.set(txRef, {
+        id: txRef.id,
+        user_id: d.user_id,
+        type: 'DEPOSIT',
+        amount: d.amount,
+        status: 'REJECTED',
+        description: `${d.method} deposit request #${d.short_id || depositId} rejected by Admin`,
+        created_at: nowIso(),
+        created_at_ms: Date.now()
+      });
     });
     res.json({ message: 'Deposit rejected.' });
   } catch {
@@ -594,18 +670,26 @@ app.post('/api/admin/deposits/:id/reject', requireAdmin, (req, res) => {
   }
 });
 
-app.post('/api/admin/withdrawals/:id/approve', requireAdmin, (req, res) => {
-  const withdrawId = Number(req.params.id);
+app.post('/api/admin/withdrawals/:id/approve', requireAdmin, async (req, res) => {
+  const withdrawId = String(req.params.id);
   try {
-    runTx(() => {
-      const upd = db.prepare(`
-        UPDATE withdrawals SET status = 'APPROVED', reviewed_by = ?, reviewed_at = CURRENT_TIMESTAMP
-        WHERE id = ? AND status = 'PENDING'
-      `).run(req.admin.id, withdrawId);
-      if (Number(upd.changes) !== 1) throw new Error('ALREADY_PROCESSED');
-      const w = db.prepare('SELECT * FROM withdrawals WHERE id = ?').get(withdrawId);
-      db.prepare("INSERT INTO transactions (user_id, type, amount, status, description) VALUES (?, 'WITHDRAW', ?, 'APPROVED', ?)")
-        .run(w.user_id, w.amount, `${w.method} demo withdrawal approved to ${w.account_number}`);
+    await db.runTransaction(async (tx) => {
+      const wdRef = db.collection('withdrawals').doc(withdrawId);
+      const wdSnap = await tx.get(wdRef);
+      if (!wdSnap.exists || wdSnap.data().status !== 'PENDING') throw new Error('ALREADY_PROCESSED');
+      const w = wdSnap.data();
+      tx.update(wdRef, { status: 'APPROVED', reviewed_by: req.admin.id, reviewed_at: nowIso() });
+      const txRef = db.collection('transactions').doc();
+      tx.set(txRef, {
+        id: txRef.id,
+        user_id: w.user_id,
+        type: 'WITHDRAW',
+        amount: w.amount,
+        status: 'APPROVED',
+        description: `${w.method} withdrawal approved to ${w.account_number}`,
+        created_at: nowIso(),
+        created_at_ms: Date.now()
+      });
     });
     res.json({ message: 'Withdrawal marked as approved.' });
   } catch {
@@ -613,43 +697,52 @@ app.post('/api/admin/withdrawals/:id/approve', requireAdmin, (req, res) => {
   }
 });
 
-app.post('/api/admin/withdrawals/:id/reject', requireAdmin, (req, res) => {
-  const withdrawId = Number(req.params.id);
+app.post('/api/admin/withdrawals/:id/reject', requireAdmin, async (req, res) => {
+  const withdrawId = String(req.params.id);
   try {
-    runTx(() => {
-      const upd = db.prepare(`
-        UPDATE withdrawals SET status = 'REJECTED', reviewed_by = ?, reviewed_at = CURRENT_TIMESTAMP
-        WHERE id = ? AND status = 'PENDING'
-      `).run(req.admin.id, withdrawId);
-      if (Number(upd.changes) !== 1) throw new Error('ALREADY_PROCESSED');
-      const w = db.prepare('SELECT * FROM withdrawals WHERE id = ?').get(withdrawId);
-      db.prepare('UPDATE users SET balance = balance + ? WHERE id = ?').run(w.amount, w.user_id);
-      db.prepare("INSERT INTO transactions (user_id, type, amount, status, description) VALUES (?, 'WITHDRAW_REFUND', ?, 'COMPLETED', ?)")
-        .run(w.user_id, w.amount, `Refunded rejected ${w.method} withdrawal (#${w.id})`);
+    await db.runTransaction(async (tx) => {
+      const wdRef = db.collection('withdrawals').doc(withdrawId);
+      const wdSnap = await tx.get(wdRef);
+      if (!wdSnap.exists || wdSnap.data().status !== 'PENDING') throw new Error('ALREADY_PROCESSED');
+      const w = wdSnap.data();
+
+      const userRef = db.collection('users').doc(w.user_id);
+      const userSnap = await tx.get(userRef);
+      const newBal = Number(userSnap.data()?.balance || 0) + Number(w.amount);
+
+      tx.update(wdRef, { status: 'REJECTED', reviewed_by: req.admin.id, reviewed_at: nowIso() });
+      tx.update(userRef, { balance: newBal });
+      const txRef = db.collection('transactions').doc();
+      tx.set(txRef, {
+        id: txRef.id,
+        user_id: w.user_id,
+        type: 'WITHDRAW_REFUND',
+        amount: w.amount,
+        status: 'COMPLETED',
+        description: `Refunded rejected ${w.method} withdrawal`,
+        created_at: nowIso(),
+        created_at_ms: Date.now()
+      });
     });
-    res.json({ message: 'Withdrawal rejected and demo balance refunded.' });
+    res.json({ message: 'Withdrawal rejected and balance refunded.' });
   } catch {
     res.status(409).json({ error: 'Withdrawal already processed.' });
   }
 });
 
-app.put('/api/admin/payment-numbers', requireAdmin, (req, res) => {
+app.put('/api/admin/payment-numbers', requireAdmin, async (req, res) => {
   const { admin_whatsapp, bkash_number, nagad_number } = req.body;
   if (!admin_whatsapp || !bkash_number || !nagad_number) {
     return res.status(400).json({ error: 'WhatsApp, bKash, and Nagad numbers are required.' });
   }
-  const upsert = db.prepare(`
-    INSERT INTO settings (key, value) VALUES (?, ?)
-    ON CONFLICT(key) DO UPDATE SET value = excluded.value
-  `);
-  runTx(() => {
-    upsert.run('admin_whatsapp', String(admin_whatsapp).trim());
-    upsert.run('bkash_number', String(bkash_number).trim());
-    upsert.run('nagad_number', String(nagad_number).trim());
-  });
+  await db.collection('settings').doc('main').set({
+    admin_whatsapp: String(admin_whatsapp).trim(),
+    bkash_number: String(bkash_number).trim(),
+    nagad_number: String(nagad_number).trim()
+  }, { merge: true });
   res.json({ message: 'WhatsApp & payment numbers updated successfully.' });
 });
 
 app.listen(PORT, () => {
-  console.log(`My Income running at http://localhost:${PORT}`);
+  console.log(`My Income (Firestore) running on port ${PORT}`);
 });
