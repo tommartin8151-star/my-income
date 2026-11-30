@@ -15,24 +15,28 @@ const ADMIN_EMAIL = (process.env.ADMIN_EMAIL || 'admin@myincome.com').trim().toL
 const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'Admin@1234';
 const SESSION_SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
 
-// Load Firebase Service Account from Render Secret File or Env Var
+const MIN_DEPOSIT = 1000;
+const MAX_DEPOSIT = 10000;
+const MIN_WITHDRAW = 300;
+const MAX_WITHDRAW = 50000;
+const DAILY_PERCENT = 0.05; // 5% of approved deposits per 24h
+const TASK_COUNT = 5;
+const TASK_COOLDOWN_MS = 24 * 60 * 60 * 1000; // 24 hours
+
 function loadServiceAccount() {
   const candidates = ['/etc/secrets/firebase.json', path.join(__dirname, 'firebase.json')];
   for (const filePath of candidates) {
-    if (fs.existsSync(filePath)) {
-      return JSON.parse(fs.readFileSync(filePath, 'utf8'));
-    }
+    if (fs.existsSync(filePath)) return JSON.parse(fs.readFileSync(filePath, 'utf8'));
   }
   if (process.env.FIREBASE_SERVICE_ACCOUNT_JSON) {
     return JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT_JSON);
   }
-  throw new Error('Firebase service account not found in /etc/secrets/firebase.json or env.');
+  throw new Error('Firebase service account not found.');
 }
 
 admin.initializeApp({ credential: admin.credential.cert(loadServiceAccount()) });
 const db = admin.firestore();
 
-// Persistent Firestore Session Store
 class FirestoreStore extends session.Store {
   get(sid, cb) {
     db.collection('sessions').doc(sid).get()
@@ -61,7 +65,6 @@ class FirestoreStore extends session.Store {
 }
 
 const nowIso = () => new Date(Date.now() + 6 * 60 * 60 * 1000).toISOString().replace('T', ' ').slice(0, 19);
-const getTodayDateString = () => new Date(Date.now() + 6 * 60 * 60 * 1000).toISOString().slice(0, 10);
 const sortByNewest = (arr) => arr.sort((a, b) => (b.created_at_ms || 0) - (a.created_at_ms || 0));
 
 function generateReferralCode() {
@@ -109,26 +112,35 @@ async function seedDatabase() {
     }
 
     const setRef = db.collection('settings').doc('main');
-    if (!(await setRef.get()).exists) {
+    const setSnap = await setRef.get();
+    if (!setSnap.exists) {
       await setRef.set({
         admin_whatsapp: '01700000000',
         bkash_number: '01700-000000',
-        nagad_number: '01800-000000'
+        nagad_number: '01800-000000',
+        tasks_v2_seeded: false
       });
     }
 
-    const tasksSnap = await db.collection('tasks').limit(1).get();
-    if (tasksSnap.empty) {
-      const defaults = [
-        { title: 'Daily Check-In', description: 'Open My Income and verify your active session today.', reward: 25 },
-        { title: 'Explore Wallet', description: 'Review your wallet summary and transaction ledger.', reward: 35 },
-        { title: 'Share Referral Link', description: 'Copy your referral code to invite a friend.', reward: 40 },
-        { title: 'Complete Profile Review', description: 'Confirm your account security and mobile details.', reward: 50 }
+    const refreshedSet = await setRef.get();
+    if (!refreshedSet.data()?.tasks_v2_seeded) {
+      const oldTasks = await db.collection('tasks').get();
+      const batch = db.batch();
+      oldTasks.forEach((doc) => batch.delete(doc.ref));
+
+      const fiveTasks = [
+        { order: 1, title: 'Daily Task #1', description: 'Verify your daily active session & review wallet.' },
+        { order: 2, title: 'Daily Task #2', description: 'Check today account activity and status.' },
+        { order: 3, title: 'Daily Task #3', description: 'Explore deposit & withdrawal status updates.' },
+        { order: 4, title: 'Daily Task #4', description: 'Review referral program & invite options.' },
+        { order: 5, title: 'Daily Task #5', description: 'Complete daily platform check-in.' }
       ];
-      for (const t of defaults) {
-        const ref = db.collection('tasks').doc();
-        await ref.set({ id: ref.id, ...t, created_at_ms: Date.now() });
+      for (const t of fiveTasks) {
+        const ref = db.collection('tasks').doc(`task_${t.order}`);
+        batch.set(ref, { id: ref.id, ...t, reward: 10, created_at_ms: Date.now() });
       }
+      batch.set(setRef, { tasks_v2_seeded: true }, { merge: true });
+      await batch.commit();
     }
   } catch (err) {
     console.error('Seed error:', err.message);
@@ -208,11 +220,8 @@ app.post('/api/auth/register', async (req, res) => {
 
     await db.runTransaction(async (tx) => {
       if ((await tx.get(emailLockRef)).exists) throw new Error('EMAIL_EXISTS');
-
       let refDocSnap = null;
-      if (referrerId) {
-        refDocSnap = await tx.get(db.collection('users').doc(referrerId));
-      }
+      if (referrerId) refDocSnap = await tx.get(db.collection('users').doc(referrerId));
 
       tx.set(emailLockRef, { uid: userRef.id });
       tx.set(userRef, {
@@ -259,7 +268,6 @@ app.post('/api/auth/register', async (req, res) => {
 app.post('/api/auth/login', async (req, res) => {
   const { email, password } = req.body;
   if (!email || !password) return res.status(400).json({ error: 'Email and password are required.' });
-
   const q = await db.collection('users').where('email', '==', String(email).trim().toLowerCase()).limit(1).get();
   if (q.empty || !bcrypt.compareSync(String(password), q.docs[0].data().password_hash)) {
     return res.status(401).json({ error: 'Invalid email or password.' });
@@ -305,8 +313,8 @@ app.post('/api/deposits/request', requireUser, async (req, res) => {
   const numAmount = Number(amount);
 
   if (!['bKash', 'Nagad'].includes(method)) return res.status(400).json({ error: 'Select bKash or Nagad.' });
-  if (!Number.isFinite(numAmount) || numAmount < 50 || numAmount > 100000) {
-    return res.status(400).json({ error: 'Deposit amount must be between 50 and 100,000 BDT.' });
+  if (!Number.isFinite(numAmount) || numAmount < MIN_DEPOSIT || numAmount > MAX_DEPOSIT || numAmount % 1000 !== 0) {
+    return res.status(400).json({ error: 'Deposit must be 1,000 to 10,000 BDT (1000, 2000, 3000...).' });
   }
 
   const depRef = db.collection('deposits').doc();
@@ -404,8 +412,8 @@ app.post('/api/withdrawals', requireUser, async (req, res) => {
 
   if (!['bKash', 'Nagad'].includes(method)) return res.status(400).json({ error: 'Select bKash or Nagad.' });
   if (!account_number || String(account_number).trim().length < 8) return res.status(400).json({ error: 'Enter a valid account number.' });
-  if (!Number.isFinite(numAmount) || numAmount < 100 || numAmount > 50000) {
-    return res.status(400).json({ error: 'Withdrawal amount must be between 100 and 50,000 BDT.' });
+  if (!Number.isFinite(numAmount) || numAmount < MIN_WITHDRAW || numAmount > MAX_WITHDRAW) {
+    return res.status(400).json({ error: `Withdrawal amount must be between ${MIN_WITHDRAW} and ${MAX_WITHDRAW} BDT.` });
   }
 
   const cleanAcc = String(account_number).trim();
@@ -458,59 +466,135 @@ app.get('/api/withdrawals', requireUser, async (req, res) => {
   res.json({ withdrawals: sortByNewest(snap.docs.map((d) => ({ id: d.id, ...d.data() }))) });
 });
 
+// Daily Tasks = 5% of approved deposits per 24h across 5 tasks (hidden for 24h after claim)
 app.get('/api/tasks', requireUser, async (req, res) => {
-  const today = getTodayDateString();
-  const [tasksSnap, claimsSnap] = await Promise.all([
+  const [depSnap, tasksSnap, claimsSnap] = await Promise.all([
+    db.collection('deposits').where('user_id', '==', req.user.id).get(),
     db.collection('tasks').get(),
-    db.collection('task_claims').where('user_id', '==', req.user.id).where('claimed_date', '==', today).get()
+    db.collection('task_claims').where('user_id', '==', req.user.id).get()
   ]);
-  const claimedSet = new Set(claimsSnap.docs.map((d) => d.data().task_id));
-  const tasks = tasksSnap.docs.map((d) => ({ id: d.id, ...d.data(), claimed_today: claimedSet.has(d.id) ? 1 : 0 }));
-  res.json({ tasks });
+
+  let totalDeposited = 0;
+  depSnap.forEach((d) => {
+    if (d.data().status === 'APPROVED') totalDeposited += Number(d.data().amount || 0);
+  });
+
+  if (totalDeposited < MIN_DEPOSIT) {
+    return res.json({
+      unlocked: false,
+      totalDeposited,
+      minDepositRequired: MIN_DEPOSIT,
+      dailyTotalReward: 0,
+      tasks: [],
+      remainingMs: 0
+    });
+  }
+
+  const dailyTotalReward = Number((totalDeposited * DAILY_PERCENT).toFixed(2));
+  const perTaskReward = Number((dailyTotalReward / TASK_COUNT).toFixed(2));
+
+  const now = Date.now();
+  const claimMap = {};
+  claimsSnap.forEach((d) => {
+    claimMap[d.data().task_id] = Number(d.data().last_claimed_ms || 0);
+  });
+
+  const allTasks = tasksSnap.docs
+    .map((d) => ({ id: d.id, ...d.data() }))
+    .sort((a, b) => (a.order || 0) - (b.order || 0));
+
+  const visibleTasks = [];
+  let earliestUnlock = null;
+
+  for (const t of allTasks) {
+    const lastClaimed = claimMap[t.id] || 0;
+    const unlockAt = lastClaimed + TASK_COOLDOWN_MS;
+    if (lastClaimed && now < unlockAt) {
+      if (!earliestUnlock || unlockAt < earliestUnlock) earliestUnlock = unlockAt;
+    } else {
+      visibleTasks.push({
+        id: t.id,
+        title: t.title,
+        description: t.description,
+        reward: perTaskReward
+      });
+    }
+  }
+
+  res.json({
+    unlocked: true,
+    totalDeposited,
+    dailyTotalReward,
+    perTaskReward,
+    tasks: visibleTasks,
+    remainingMs: earliestUnlock ? Math.max(0, earliestUnlock - now) : 0
+  });
 });
 
 app.post('/api/tasks/:id/claim', requireUser, async (req, res) => {
   const taskId = String(req.params.id);
-  const today = getTodayDateString();
-  const claimId = `${req.user.id}_${taskId}_${today}`;
+  const claimId = `${req.user.id}_${taskId}`;
 
   try {
-    let reward = 0;
+    let perTaskReward = 0;
     let title = '';
     await db.runTransaction(async (tx) => {
       const taskRef = db.collection('tasks').doc(taskId);
       const claimRef = db.collection('task_claims').doc(claimId);
       const userRef = db.collection('users').doc(req.user.id);
-      const [taskSnap, claimSnap, userSnap] = await Promise.all([tx.get(taskRef), tx.get(claimRef), tx.get(userRef)]);
+      const depQuery = db.collection('deposits').where('user_id', '==', req.user.id);
+
+      const [taskSnap, claimSnap, userSnap, depSnap] = await Promise.all([
+        tx.get(taskRef),
+        tx.get(claimRef),
+        tx.get(userRef),
+        tx.get(depQuery)
+      ]);
 
       if (!taskSnap.exists) throw new Error('NOT_FOUND');
-      if (claimSnap.exists) throw new Error('ALREADY_CLAIMED');
 
-      const task = taskSnap.data();
-      reward = Number(task.reward);
-      title = task.title;
+      let totalDeposited = 0;
+      depSnap.forEach((d) => {
+        if (d.data().status === 'APPROVED') totalDeposited += Number(d.data().amount || 0);
+      });
+      if (totalDeposited < MIN_DEPOSIT) throw new Error('DEPOSIT_REQUIRED');
+
+      const now = Date.now();
+      if (claimSnap.exists && now - Number(claimSnap.data().last_claimed_ms || 0) < TASK_COOLDOWN_MS) {
+        throw new Error('COOLDOWN_ACTIVE');
+      }
+
+      perTaskReward = Number(((totalDeposited * DAILY_PERCENT) / TASK_COUNT).toFixed(2));
+      title = taskSnap.data().title;
       const bal = Number(userSnap.data()?.balance || 0);
-      const ms = Date.now();
       const iso = nowIso();
 
-      tx.set(claimRef, { user_id: req.user.id, task_id: taskId, claimed_date: today, reward, created_at: iso });
-      tx.update(userRef, { balance: bal + reward });
+      tx.set(claimRef, {
+        user_id: req.user.id,
+        task_id: taskId,
+        last_claimed_ms: now,
+        reward: perTaskReward,
+        created_at: iso
+      });
+      tx.update(userRef, { balance: Number((bal + perTaskReward).toFixed(2)) });
       const txRef = db.collection('transactions').doc();
       tx.set(txRef, {
         id: txRef.id,
         user_id: req.user.id,
         type: 'TASK_REWARD',
-        amount: reward,
+        amount: perTaskReward,
         status: 'COMPLETED',
-        description: `Daily task completed: ${title}`,
+        description: `Daily task reward (5% plan): ${title}`,
         created_at: iso,
-        created_at_ms: ms
+        created_at_ms: now
       });
     });
-    res.json({ message: `+${reward} BDT added for "${title}"!` });
+
+    res.json({ message: `+${perTaskReward} BDT added! Task hidden for 24 hours.` });
   } catch (err) {
     if (err.message === 'NOT_FOUND') return res.status(404).json({ error: 'Task not found.' });
-    if (err.message === 'ALREADY_CLAIMED') return res.status(409).json({ error: 'Already claimed today.' });
+    if (err.message === 'DEPOSIT_REQUIRED') return res.status(403).json({ error: `Approved deposit of at least ${MIN_DEPOSIT} BDT is required.` });
+    if (err.message === 'COOLDOWN_ACTIVE') return res.status(409).json({ error: 'You can claim this task again after 24 hours.' });
     res.status(500).json({ error: 'Failed to claim task reward.' });
   }
 });
