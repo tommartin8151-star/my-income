@@ -26,6 +26,13 @@ function formatMoney(val) {
   return `${Number(val || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} BDT ৳`;
 }
 
+function formatRemaining(ms) {
+  const totalMin = Math.max(1, Math.ceil(Number(ms || 0) / 60000));
+  const hrs = Math.floor(totalMin / 60);
+  const mins = totalMin % 60;
+  return `${hrs}h ${mins}m`;
+}
+
 function showToast(message, type = 'success') {
   const container = document.getElementById('toast-container');
   const el = document.createElement('div');
@@ -201,7 +208,7 @@ async function loadDashboard() {
   const { transactions } = await api('/api/transactions');
   const list = document.getElementById('dash-recent-list');
   if (!transactions.length) {
-    list.innerHTML = '<p class="text-slate-400 text-sm">No transactions yet. Try completing a daily task!</p>';
+    list.innerHTML = '<p class="text-slate-400 text-sm">No transactions yet. Deposit 1,000+ BDT to unlock daily 5% tasks!</p>';
     return;
   }
   list.innerHTML = transactions
@@ -250,7 +257,6 @@ async function handleRequestDeposit(e) {
     document.getElementById('whatsapp-action-box').classList.remove('hidden');
 
     showToast(res.message);
-    e.target.reset();
     await loadDepositPage();
   } catch (err) {
     showToast(err.message, 'error');
@@ -279,7 +285,7 @@ async function loadDepositPage() {
   const { deposits, adminWhatsappDigits } = await api('/api/deposits');
   const list = document.getElementById('user-deposits-list');
   if (!deposits.length) {
-    list.innerHTML = '<p class="text-sm text-slate-400">No deposit requests yet. Create one above!</p>';
+    list.innerHTML = '<p class="text-sm text-slate-400">No deposit requests yet. Select an amount above!</p>';
     return;
   }
 
@@ -333,7 +339,7 @@ async function loadDepositPage() {
     .join('');
 }
 
-// ==================== WITHDRAW, TASKS, REFERRALS, HISTORY ====================
+// ==================== WITHDRAW, 5% TASKS (24H LOCK), REFERRALS, HISTORY ====================
 
 async function loadWithdrawPage() {
   await refreshUserSummary();
@@ -381,23 +387,49 @@ async function handleWithdraw(e) {
 
 async function loadTasks() {
   await refreshUserSummary();
-  const { tasks } = await api('/api/tasks');
-  document.getElementById('tasks-list').innerHTML = tasks
+  const data = await api('/api/tasks');
+  const banner = document.getElementById('tasks-status-banner');
+  const list = document.getElementById('tasks-list');
+
+  if (!data.unlocked) {
+    banner.innerHTML = `
+      <div class="bg-amber-50 border border-amber-200 rounded-2xl p-5 space-y-3">
+        <p class="font-bold text-amber-900">🔒 Daily Tasks Locked</p>
+        <p class="text-sm text-amber-800">Deposit at least <strong>1,000 BDT</strong> (approved by Admin) to unlock 5 daily tasks worth <strong>5% of your deposit every 24 hours</strong>.</p>
+        <button onclick="navigateTo('deposit')" class="px-5 py-2.5 rounded-xl bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700">Deposit Now</button>
+      </div>`;
+    list.innerHTML = '';
+    return;
+  }
+
+  banner.innerHTML = `
+    <div class="bg-emerald-50 border border-emerald-200 rounded-2xl p-4 text-xs sm:text-sm text-emerald-900">
+      <strong>Active 5% Plan:</strong> Approved Deposit: <strong>${formatMoney(data.totalDeposited)}</strong> • Daily Total: <strong>${formatMoney(data.dailyTotalReward)}</strong> (${formatMoney(data.perTaskReward)} per task)
+      ${data.remainingMs > 0 ? `<br><span class="text-xs text-emerald-700">Completed tasks stay hidden for 24 hours (Next unlock in ${formatRemaining(data.remainingMs)}).</span>` : ''}
+    </div>`;
+
+  if (!data.tasks.length) {
+    list.innerHTML = `
+      <div class="sm:col-span-2 bg-white p-6 rounded-2xl border border-slate-200 text-center space-y-2">
+        <p class="text-2xl">⏳</p>
+        <p class="font-bold text-base">All tasks completed for now!</p>
+        <p class="text-sm text-slate-500">Tasks cannot be viewed again until 24 hours pass. Next tasks unlock in <strong>${formatRemaining(data.remainingMs)}</strong>.</p>
+      </div>`;
+    return;
+  }
+
+  list.innerHTML = data.tasks
     .map(
       (t) => `
       <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex flex-col justify-between gap-4">
         <div>
           <div class="flex items-center justify-between gap-2">
             <h3 class="font-bold text-base">${escapeHtml(t.title)}</h3>
-            <span class="text-xs font-bold px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-800">+${t.reward} BDT ৳</span>
+            <span class="text-xs font-bold px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-800">+${formatMoney(t.reward)}</span>
           </div>
           <p class="text-sm text-slate-500 mt-1.5">${escapeHtml(t.description)}</p>
         </div>
-        ${
-          t.claimed_today
-            ? `<button disabled class="w-full py-2.5 rounded-xl bg-slate-100 text-slate-500 text-sm font-semibold cursor-not-allowed">Completed Today ✓</button>`
-            : `<button onclick="claimTask('${escapeHtml(t.id)}')" class="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold transition">Claim Reward</button>`
-        }
+        <button onclick="claimTask('${escapeHtml(t.id)}')" class="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold transition">Claim Reward</button>
       </div>`
     )
     .join('');
