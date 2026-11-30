@@ -23,7 +23,7 @@ function escapeHtml(str) {
 }
 
 function formatMoney(val) {
-  return `${Number(val || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} Demo ৳`;
+  return `${Number(val || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} BDT ৳`;
 }
 
 function showToast(message, type = 'success') {
@@ -245,7 +245,7 @@ async function handleRequestDeposit(e) {
       })
     });
 
-    document.getElementById('wa-req-id').textContent = `#${res.depositId}`;
+    document.getElementById('wa-req-id').textContent = `#${res.shortId || res.depositId}`;
     document.getElementById('whatsapp-action-link').href = res.whatsappUrl;
     document.getElementById('whatsapp-action-box').classList.remove('hidden');
 
@@ -285,8 +285,10 @@ async function loadDepositPage() {
 
   list.innerHTML = deposits
     .map((d) => {
+      const id = escapeHtml(d.id);
+      const code = escapeHtml(d.short_id || d.id);
       const waText = encodeURIComponent(
-        `Assalamu Alaikum Admin,\nDeposit Request ID: #${d.id}\nName: ${currentUser?.name || ''}\nMethod: ${d.method}\nAmount: ${d.amount} Demo BDT\nPlease send me your ${d.method} number.`
+        `Assalamu Alaikum Admin,\nDeposit Request ID: #${d.short_id || d.id}\nName: ${currentUser?.name || ''}\nMethod: ${d.method}\nAmount: ${d.amount} BDT\nPlease send me your ${d.method} number.`
       );
       const waLink = `https://wa.me/${adminWhatsappDigits}?text=${waText}`;
 
@@ -294,7 +296,7 @@ async function loadDepositPage() {
       <div class="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
         <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
           <div>
-            <p class="font-bold text-sm">Request #${d.id} • ${escapeHtml(d.method)} • ${formatMoney(d.amount)}</p>
+            <p class="font-bold text-sm">Request #${code} • ${escapeHtml(d.method)} • ${formatMoney(d.amount)}</p>
             <p class="text-xs text-slate-500">${escapeHtml(d.created_at)}</p>
           </div>
           ${statusBadge(d.status)}
@@ -319,9 +321,9 @@ async function loadDepositPage() {
 
         ${
           d.status === 'WAITING_NUMBER' || d.status === 'NUMBER_SENT'
-            ? `<form onsubmit="handleSubmitTrx(event, ${d.id})" class="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1">
-                <input type="text" id="trx-sender-${d.id}" required placeholder="Your Sender Number" class="px-3 py-2 rounded-lg border border-slate-300 text-xs bg-white" />
-                <input type="text" id="trx-code-${d.id}" required placeholder="Transaction ID (TrxID)" class="px-3 py-2 rounded-lg border border-slate-300 text-xs uppercase bg-white" />
+            ? `<form onsubmit="handleSubmitTrx(event, '${id}')" class="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1">
+                <input type="text" id="trx-sender-${id}" required placeholder="Your Sender Number" class="px-3 py-2 rounded-lg border border-slate-300 text-xs bg-white" />
+                <input type="text" id="trx-code-${id}" required placeholder="Transaction ID (TrxID)" class="px-3 py-2 rounded-lg border border-slate-300 text-xs uppercase bg-white" />
                 <button type="submit" class="px-4 py-2 rounded-lg bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800">Submit TrxID</button>
               </form>`
             : `<p class="text-xs text-slate-600">Sender: <strong>${escapeHtml(d.sender_number || '-')}</strong> • TrxID: <span class="font-mono font-semibold">${escapeHtml(d.trx_id || '-')}</span></p>`
@@ -387,14 +389,14 @@ async function loadTasks() {
         <div>
           <div class="flex items-center justify-between gap-2">
             <h3 class="font-bold text-base">${escapeHtml(t.title)}</h3>
-            <span class="text-xs font-bold px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-800">+${t.reward} Demo ৳</span>
+            <span class="text-xs font-bold px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-800">+${t.reward} BDT ৳</span>
           </div>
           <p class="text-sm text-slate-500 mt-1.5">${escapeHtml(t.description)}</p>
         </div>
         ${
           t.claimed_today
             ? `<button disabled class="w-full py-2.5 rounded-xl bg-slate-100 text-slate-500 text-sm font-semibold cursor-not-allowed">Completed Today ✓</button>`
-            : `<button onclick="claimTask(${t.id})" class="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold transition">Claim Reward</button>`
+            : `<button onclick="claimTask('${escapeHtml(t.id)}')" class="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold transition">Claim Reward</button>`
         }
       </div>`
     )
@@ -532,13 +534,15 @@ async function loadAdminDashboard() {
   } else {
     depList.innerHTML = data.deposits
       .map((d) => {
+        const id = escapeHtml(d.id);
+        const code = escapeHtml(d.short_id || d.id);
         const defaultNum = d.assigned_number || (d.method === 'bKash' ? data.payment_numbers.bkash_number : data.payment_numbers.nagad_number);
         return `
         <div class="p-4 rounded-xl border border-slate-200 bg-slate-50 space-y-2.5">
           <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
             <div>
               <div class="flex items-center gap-2">
-                <span class="font-bold text-sm">#${d.id} • ${escapeHtml(d.user_name)}</span>
+                <span class="font-bold text-sm">#${code} • ${escapeHtml(d.user_name)}</span>
                 ${statusBadge(d.status)}
               </div>
               <p class="text-xs text-slate-600 mt-1">
@@ -553,8 +557,8 @@ async function loadAdminDashboard() {
             ${
               d.status === 'PENDING'
                 ? `<div class="flex gap-2 shrink-0">
-                    <button onclick="adminDepositAction(${d.id}, 'approve')" class="px-3.5 py-2 rounded-lg bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700">Approve</button>
-                    <button onclick="adminDepositAction(${d.id}, 'reject')" class="px-3.5 py-2 rounded-lg bg-rose-600 text-white text-xs font-semibold hover:bg-rose-700">Reject</button>
+                    <button onclick="adminDepositAction('${id}', 'approve')" class="px-3.5 py-2 rounded-lg bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700">Approve</button>
+                    <button onclick="adminDepositAction('${id}', 'reject')" class="px-3.5 py-2 rounded-lg bg-rose-600 text-white text-xs font-semibold hover:bg-rose-700">Reject</button>
                   </div>`
                 : ''
             }
@@ -562,11 +566,11 @@ async function loadAdminDashboard() {
 
           ${
             d.status === 'WAITING_NUMBER' || d.status === 'NUMBER_SENT'
-              ? `<form onsubmit="adminAssignNumber(event, ${d.id})" class="flex flex-col sm:flex-row gap-2">
-                  <input type="text" id="assign-num-${d.id}" value="${escapeHtml(defaultNum)}" required placeholder="Enter ${escapeHtml(d.method)} number" class="flex-1 px-3 py-2 rounded-lg border border-slate-300 text-xs bg-white" />
+              ? `<form onsubmit="adminAssignNumber(event, '${id}')" class="flex flex-col sm:flex-row gap-2">
+                  <input type="text" id="assign-num-${id}" value="${escapeHtml(defaultNum)}" required placeholder="Enter ${escapeHtml(d.method)} number" class="flex-1 px-3 py-2 rounded-lg border border-slate-300 text-xs bg-white" />
                   <div class="flex gap-2">
                     <button type="submit" class="px-3.5 py-2 rounded-lg bg-indigo-600 text-white text-xs font-semibold hover:bg-indigo-700">Send Number</button>
-                    <button type="button" onclick="adminDepositAction(${d.id}, 'reject')" class="px-3.5 py-2 rounded-lg bg-rose-600 text-white text-xs font-semibold hover:bg-rose-700">Reject</button>
+                    <button type="button" onclick="adminDepositAction('${id}', 'reject')" class="px-3.5 py-2 rounded-lg bg-rose-600 text-white text-xs font-semibold hover:bg-rose-700">Reject</button>
                   </div>
                 </form>`
               : ''
@@ -597,8 +601,8 @@ async function loadAdminDashboard() {
           ${
             w.status === 'PENDING'
               ? `<div class="flex gap-2 shrink-0">
-                  <button onclick="adminWithdrawAction(${w.id}, 'approve')" class="px-3.5 py-2 rounded-lg bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700">Approve</button>
-                  <button onclick="adminWithdrawAction(${w.id}, 'reject')" class="px-3.5 py-2 rounded-lg bg-rose-600 text-white text-xs font-semibold hover:bg-rose-700">Reject & Refund</button>
+                  <button onclick="adminWithdrawAction('${escapeHtml(w.id)}', 'approve')" class="px-3.5 py-2 rounded-lg bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700">Approve</button>
+                  <button onclick="adminWithdrawAction('${escapeHtml(w.id)}', 'reject')" class="px-3.5 py-2 rounded-lg bg-rose-600 text-white text-xs font-semibold hover:bg-rose-700">Reject & Refund</button>
                 </div>`
               : ''
           }
