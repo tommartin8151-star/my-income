@@ -29,11 +29,7 @@ function formatMoney(val) {
 function showToast(message, type = 'success') {
   const container = document.getElementById('toast-container');
   const el = document.createElement('div');
-  const colors =
-    type === 'error'
-      ? 'bg-rose-600 text-white'
-      : 'bg-slate-900 text-white';
-  el.className = `${colors} pointer-events-auto px-4 py-3 rounded-xl shadow-lg text-sm font-medium transition-opacity duration-300`;
+  el.className = `${type === 'error' ? 'bg-rose-600 text-white' : 'bg-slate-900 text-white'} pointer-events-auto px-4 py-3 rounded-xl shadow-lg text-sm font-medium transition-opacity duration-300`;
   el.textContent = message;
   container.appendChild(el);
   setTimeout(() => {
@@ -49,6 +45,8 @@ function copyText(text) {
 
 function statusBadge(status) {
   const map = {
+    WAITING_NUMBER: 'bg-sky-100 text-sky-800',
+    NUMBER_SENT: 'bg-indigo-100 text-indigo-800',
     PENDING: 'bg-amber-100 text-amber-800',
     APPROVED: 'bg-emerald-100 text-emerald-800',
     COMPLETED: 'bg-emerald-100 text-emerald-800',
@@ -63,9 +61,7 @@ async function api(url, options = {}) {
     ...options
   });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    throw new Error(data.error || 'Request failed');
-  }
+  if (!res.ok) throw new Error(data.error || 'Request failed');
   return data;
 }
 
@@ -111,9 +107,7 @@ function highlightNav(view) {
 }
 
 async function navigateTo(view) {
-  if (view !== 'auth' && view !== 'admin' && !currentUser) {
-    view = 'auth';
-  }
+  if (view !== 'auth' && view !== 'admin' && !currentUser) view = 'auth';
   currentView = view;
 
   ALL_VIEWS.forEach((v) => {
@@ -130,6 +124,8 @@ async function navigateTo(view) {
   if (view === 'history') await loadHistory();
   if (view === 'admin') await checkAdminState();
 }
+
+// ==================== USER AUTH ====================
 
 async function handleLogin(e) {
   e.preventDefault();
@@ -195,6 +191,8 @@ async function initSession() {
   }
 }
 
+// ==================== DASHBOARD & WALLET ====================
+
 async function loadDashboard() {
   const { user } = await refreshUserSummary();
   document.getElementById('dash-name').textContent = user.name;
@@ -234,47 +232,23 @@ async function loadWallet() {
   document.getElementById('wallet-withdrawn').textContent = formatMoney(stats.total_withdrawn);
 }
 
-async function loadDepositPage() {
-  await refreshUserSummary();
-  const nums = await api('/api/payment-numbers');
-  document.getElementById('deposit-bkash-num').textContent = nums.bkash_number;
-  document.getElementById('deposit-nagad-num').textContent = nums.nagad_number;
+// ==================== WHATSAPP DEPOSIT FLOW ====================
 
-  const { deposits } = await api('/api/deposits');
-  const list = document.getElementById('user-deposits-list');
-  if (!deposits.length) {
-    list.innerHTML = '<p class="text-sm text-slate-400">No deposit requests submitted yet.</p>';
-    return;
-  }
-  list.innerHTML = deposits
-    .map(
-      (d) => `
-      <div class="flex flex-col sm:flex-row sm:items-center justify-between p-3 rounded-xl bg-slate-50 border border-slate-200 gap-2">
-        <div>
-          <p class="font-semibold text-sm">${escapeHtml(d.method)} • TrxID: <span class="font-mono">${escapeHtml(d.trx_id)}</span></p>
-          <p class="text-xs text-slate-500">From: ${escapeHtml(d.sender_number)} • ${escapeHtml(d.created_at)}</p>
-        </div>
-        <div class="flex items-center gap-3">
-          <span class="font-bold text-sm">${formatMoney(d.amount)}</span>
-          ${statusBadge(d.status)}
-        </div>
-      </div>`
-    )
-    .join('');
-}
-
-async function handleDeposit(e) {
+async function handleRequestDeposit(e) {
   e.preventDefault();
   try {
-    const res = await api('/api/deposits', {
+    const res = await api('/api/deposits/request', {
       method: 'POST',
       body: JSON.stringify({
         method: document.getElementById('dep-method').value,
-        amount: document.getElementById('dep-amount').value,
-        sender_number: document.getElementById('dep-sender').value,
-        trx_id: document.getElementById('dep-trx').value
+        amount: document.getElementById('dep-amount').value
       })
     });
+
+    document.getElementById('wa-req-id').textContent = `#${res.depositId}`;
+    document.getElementById('whatsapp-action-link').href = res.whatsappUrl;
+    document.getElementById('whatsapp-action-box').classList.remove('hidden');
+
     showToast(res.message);
     e.target.reset();
     await loadDepositPage();
@@ -282,6 +256,82 @@ async function handleDeposit(e) {
     showToast(err.message, 'error');
   }
 }
+
+async function handleSubmitTrx(e, depositId) {
+  e.preventDefault();
+  try {
+    const res = await api(`/api/deposits/${depositId}/submit-trx`, {
+      method: 'POST',
+      body: JSON.stringify({
+        sender_number: document.getElementById(`trx-sender-${depositId}`).value,
+        trx_id: document.getElementById(`trx-code-${depositId}`).value
+      })
+    });
+    showToast(res.message);
+    await loadDepositPage();
+  } catch (err) {
+    showToast(err.message, 'error');
+  }
+}
+
+async function loadDepositPage() {
+  await refreshUserSummary();
+  const { deposits, adminWhatsappDigits } = await api('/api/deposits');
+  const list = document.getElementById('user-deposits-list');
+  if (!deposits.length) {
+    list.innerHTML = '<p class="text-sm text-slate-400">No deposit requests yet. Create one above!</p>';
+    return;
+  }
+
+  list.innerHTML = deposits
+    .map((d) => {
+      const waText = encodeURIComponent(
+        `Assalamu Alaikum Admin,\nDeposit Request ID: #${d.id}\nName: ${currentUser?.name || ''}\nMethod: ${d.method}\nAmount: ${d.amount} Demo BDT\nPlease send me your ${d.method} number.`
+      );
+      const waLink = `https://wa.me/${adminWhatsappDigits}?text=${waText}`;
+
+      return `
+      <div class="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div>
+            <p class="font-bold text-sm">Request #${d.id} • ${escapeHtml(d.method)} • ${formatMoney(d.amount)}</p>
+            <p class="text-xs text-slate-500">${escapeHtml(d.created_at)}</p>
+          </div>
+          ${statusBadge(d.status)}
+        </div>
+
+        ${
+          d.assigned_number
+            ? `<div class="p-3 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-between gap-2">
+                <div>
+                  <p class="text-[11px] font-bold uppercase text-emerald-700">Admin Sent ${escapeHtml(d.method)} Number:</p>
+                  <p class="text-base font-extrabold text-emerald-900">${escapeHtml(d.assigned_number)}</p>
+                </div>
+                <button type="button" onclick="copyText('${escapeHtml(d.assigned_number)}')" class="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-semibold">Copy</button>
+              </div>`
+            : d.status === 'WAITING_NUMBER'
+              ? `<div class="flex flex-wrap items-center justify-between gap-2 text-xs text-sky-800 bg-sky-50 border border-sky-200 p-3 rounded-xl">
+                  <span>Message Admin on WhatsApp to get the ${escapeHtml(d.method)} number.</span>
+                  <a href="${waLink}" target="_blank" rel="noopener noreferrer" class="px-3 py-1.5 rounded-lg bg-green-600 text-white font-semibold">💬 Open WhatsApp</a>
+                </div>`
+              : ''
+        }
+
+        ${
+          d.status === 'WAITING_NUMBER' || d.status === 'NUMBER_SENT'
+            ? `<form onsubmit="handleSubmitTrx(event, ${d.id})" class="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1">
+                <input type="text" id="trx-sender-${d.id}" required placeholder="Your Sender Number" class="px-3 py-2 rounded-lg border border-slate-300 text-xs bg-white" />
+                <input type="text" id="trx-code-${d.id}" required placeholder="Transaction ID (TrxID)" class="px-3 py-2 rounded-lg border border-slate-300 text-xs uppercase bg-white" />
+                <button type="submit" class="px-4 py-2 rounded-lg bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800">Submit TrxID</button>
+              </form>`
+            : `<p class="text-xs text-slate-600">Sender: <strong>${escapeHtml(d.sender_number || '-')}</strong> • TrxID: <span class="font-mono font-semibold">${escapeHtml(d.trx_id || '-')}</span></p>`
+        }
+      </div>`;
+    })
+    .join('');
+}
+
+// ==================== WITHDRAW, TASKS, REFERRALS, HISTORY ====================
 
 async function loadWithdrawPage() {
   await refreshUserSummary();
@@ -409,6 +459,8 @@ async function loadHistory() {
     .join('');
 }
 
+// ==================== ADMIN PORTAL ====================
+
 async function checkAdminState() {
   const status = await api('/api/admin/status');
   const gate = document.getElementById('admin-auth-gate');
@@ -470,6 +522,7 @@ async function loadAdminDashboard() {
   document.getElementById('adm-dep-count').textContent = data.counts.pending_deposits;
   document.getElementById('adm-wd-count').textContent = data.counts.pending_withdrawals;
 
+  document.getElementById('adm-whatsapp').value = data.payment_numbers.admin_whatsapp;
   document.getElementById('adm-bkash').value = data.payment_numbers.bkash_number;
   document.getElementById('adm-nagad').value = data.payment_numbers.nagad_number;
 
@@ -478,29 +531,48 @@ async function loadAdminDashboard() {
     depList.innerHTML = '<p class="text-sm text-slate-400">No deposits found.</p>';
   } else {
     depList.innerHTML = data.deposits
-      .map(
-        (d) => `
-        <div class="p-4 rounded-xl border border-slate-200 bg-slate-50 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div>
-            <div class="flex items-center gap-2">
-              <span class="font-bold text-sm">${escapeHtml(d.user_name)}</span>
-              ${statusBadge(d.status)}
+      .map((d) => {
+        const defaultNum = d.assigned_number || (d.method === 'bKash' ? data.payment_numbers.bkash_number : data.payment_numbers.nagad_number);
+        return `
+        <div class="p-4 rounded-xl border border-slate-200 bg-slate-50 space-y-2.5">
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div>
+              <div class="flex items-center gap-2">
+                <span class="font-bold text-sm">#${d.id} • ${escapeHtml(d.user_name)}</span>
+                ${statusBadge(d.status)}
+              </div>
+              <p class="text-xs text-slate-600 mt-1">
+                ${escapeHtml(d.method)} • Amount: <strong>${formatMoney(d.amount)}</strong> • User Phone: ${escapeHtml(d.user_phone)}
+              </p>
+              ${
+                d.trx_id
+                  ? `<p class="text-xs text-slate-700 mt-0.5">Sender: <strong>${escapeHtml(d.sender_number)}</strong> • TrxID: <span class="font-mono font-bold">${escapeHtml(d.trx_id)}</span></p>`
+                  : ''
+              }
             </div>
-            <p class="text-xs text-slate-600 mt-1">
-              ${escapeHtml(d.method)} • Amount: <strong>${formatMoney(d.amount)}</strong> • TrxID: <span class="font-mono font-semibold">${escapeHtml(d.trx_id)}</span>
-            </p>
-            <p class="text-xs text-slate-400">Sender: ${escapeHtml(d.sender_number)} • ${escapeHtml(d.user_email)}</p>
+            ${
+              d.status === 'PENDING'
+                ? `<div class="flex gap-2 shrink-0">
+                    <button onclick="adminDepositAction(${d.id}, 'approve')" class="px-3.5 py-2 rounded-lg bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700">Approve</button>
+                    <button onclick="adminDepositAction(${d.id}, 'reject')" class="px-3.5 py-2 rounded-lg bg-rose-600 text-white text-xs font-semibold hover:bg-rose-700">Reject</button>
+                  </div>`
+                : ''
+            }
           </div>
+
           ${
-            d.status === 'PENDING'
-              ? `<div class="flex gap-2 shrink-0">
-                  <button onclick="adminDepositAction(${d.id}, 'approve')" class="px-3.5 py-2 rounded-lg bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700">Approve</button>
-                  <button onclick="adminDepositAction(${d.id}, 'reject')" class="px-3.5 py-2 rounded-lg bg-rose-600 text-white text-xs font-semibold hover:bg-rose-700">Reject</button>
-                </div>`
+            d.status === 'WAITING_NUMBER' || d.status === 'NUMBER_SENT'
+              ? `<form onsubmit="adminAssignNumber(event, ${d.id})" class="flex flex-col sm:flex-row gap-2">
+                  <input type="text" id="assign-num-${d.id}" value="${escapeHtml(defaultNum)}" required placeholder="Enter ${escapeHtml(d.method)} number" class="flex-1 px-3 py-2 rounded-lg border border-slate-300 text-xs bg-white" />
+                  <div class="flex gap-2">
+                    <button type="submit" class="px-3.5 py-2 rounded-lg bg-indigo-600 text-white text-xs font-semibold hover:bg-indigo-700">Send Number</button>
+                    <button type="button" onclick="adminDepositAction(${d.id}, 'reject')" class="px-3.5 py-2 rounded-lg bg-rose-600 text-white text-xs font-semibold hover:bg-rose-700">Reject</button>
+                  </div>
+                </form>`
               : ''
           }
-        </div>`
-      )
+        </div>`;
+      })
       .join('');
   }
 
@@ -536,6 +608,20 @@ async function loadAdminDashboard() {
   }
 }
 
+async function adminAssignNumber(e, depositId) {
+  e.preventDefault();
+  try {
+    const res = await api(`/api/admin/deposits/${depositId}/assign-number`, {
+      method: 'POST',
+      body: JSON.stringify({ assigned_number: document.getElementById(`assign-num-${depositId}`).value })
+    });
+    showToast(res.message);
+    await loadAdminDashboard();
+  } catch (err) {
+    showToast(err.message, 'error');
+  }
+}
+
 async function adminDepositAction(id, action) {
   try {
     const res = await api(`/api/admin/deposits/${id}/${action}`, { method: 'POST' });
@@ -564,6 +650,7 @@ async function handleUpdateNumbers(e) {
     const res = await api('/api/admin/payment-numbers', {
       method: 'PUT',
       body: JSON.stringify({
+        admin_whatsapp: document.getElementById('adm-whatsapp').value,
         bkash_number: document.getElementById('adm-bkash').value,
         nagad_number: document.getElementById('adm-nagad').value
       })
