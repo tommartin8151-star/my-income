@@ -136,7 +136,7 @@
             <div>
               <p class="text-emerald-100 text-xs font-semibold uppercase tracking-wider">Hello, <span id="dash-name">User</span></p>
               <h2 class="text-3xl sm:text-4xl font-extrabold mt-1" id="dash-balance">0.00 BDT ৳</h2>
-              <p class="text-xs text-emerald-100 mt-1">Wallet Balance • Deposits require Admin approval</p>
+              <p class="text-xs text-emerald-100 mt-1">Deposit 1,000–10,000 BDT to earn 5% daily via 5 tasks</p>
             </div>
             <div class="flex gap-2.5">
               <button onclick="navigateTo('deposit')" class="flex-1 sm:flex-none px-4 py-2.5 rounded-xl bg-white text-emerald-700 font-semibold text-sm hover:bg-emerald-50 transition">+ Deposit</button>
@@ -146,7 +146,7 @@
         </div>
         <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
           <button onclick="navigateTo('tasks')" class="bg-white p-4 rounded-2xl border border-slate-200 hover:border-emerald-400 text-left transition shadow-sm">
-            <span class="text-2xl">✅</span><p class="font-bold text-sm mt-2">Daily Tasks</p><p class="text-xs text-slate-500">Earn daily rewards</p>
+            <span class="text-2xl">✅</span><p class="font-bold text-sm mt-2">Daily Tasks</p><p class="text-xs text-slate-500">5% reward / 24h</p>
           </button>
           <button onclick="navigateTo('wallet')" class="bg-white p-4 rounded-2xl border border-slate-200 hover:border-emerald-400 text-left transition shadow-sm">
             <span class="text-2xl">💳</span><p class="font-bold text-sm mt-2">Wallet</p><p class="text-xs text-slate-500">View earnings breakdown</p>
@@ -183,15 +183,15 @@
         </div>
       </section>
 
-      <!-- 4. DEPOSIT PAGE -->
+      <!-- 4. DEPOSIT PAGE (1,000 to 10,000 BDT packages) -->
       <section id="view-deposit" class="hidden space-y-6">
         <div>
           <h2 class="text-2xl font-bold">Deposit Funds</h2>
-          <p class="text-sm text-slate-500">Request deposit, message Admin on WhatsApp for payment number, then submit TrxID</p>
+          <p class="text-sm text-slate-500">Select a package (1,000 to 10,000 BDT), notify Admin on WhatsApp, and submit TrxID</p>
         </div>
 
         <div class="bg-amber-50 border border-amber-200 rounded-2xl p-4 text-xs sm:text-sm text-amber-900">
-          <strong>Important:</strong> Submitting a deposit never adds balance automatically. Admin will give you the bKash/Nagad number on WhatsApp or here, and balance is credited only after Admin verification and approval.
+          <strong>Important:</strong> Deposit amounts are 1,000 to 10,000 BDT (in steps of 1,000). Daily Tasks pay <strong>5% of your approved deposit</strong> every 24 hours across 5 tasks. Balance updates only after Admin approval.
         </div>
 
         <form onsubmit="handleRequestDeposit(event)" class="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm space-y-4">
@@ -205,8 +205,19 @@
               </select>
             </div>
             <div>
-              <label class="block text-xs font-semibold text-slate-700 mb-1">Amount (50 - 100,000 BDT)</label>
-              <input type="number" id="dep-amount" min="50" max="100000" required placeholder="500" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm" />
+              <label class="block text-xs font-semibold text-slate-700 mb-1">Select Deposit Amount (1,000 - 10,000 BDT)</label>
+              <select id="dep-amount" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm">
+                <option value="1000">1,000 BDT (50 BDT/day)</option>
+                <option value="2000">2,000 BDT (100 BDT/day)</option>
+                <option value="3000">3,000 BDT (150 BDT/day)</option>
+                <option value="4000">4,000 BDT (200 BDT/day)</option>
+                <option value="5000">5,000 BDT (250 BDT/day)</option>
+                <option value="6000">6,000 BDT (300 BDT/day)</option>
+                <option value="7000">7,000 BDT (350 BDT/day)</option>
+                <option value="8000">8,000 BDT (400 BDT/day)</option>
+                <option value="9000">9,000 BDT (450 BDT/day)</option>
+                <option value="10000">10,000 BDT (500 BDT/day)</option>
+              </select>
             </div>
           </div>
           <button type="submit" class="w-full sm:w-auto px-6 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-sm transition">
@@ -228,11 +239,11 @@
         </div>
       </section>
 
-      <!-- 5. WITHDRAW PAGE -->
+      <!-- 5. WITHDRAW PAGE (Min 300 BDT) -->
       <section id="view-withdraw" class="hidden space-y-6">
         <div>
           <h2 class="text-2xl font-bold">Withdraw Funds</h2>
-          <p class="text-sm text-slate-500">Request a payout to your mobile wallet</p>
+          <p class="text-sm text-slate-500">Minimum withdrawal is 300 BDT ৳</p>
         </div>
         <form onsubmit="handleWithdraw(event)" class="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm space-y-4">
           <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
@@ -248,8 +259,8 @@
               <input type="text" id="wd-account" required placeholder="017XXXXXXXX" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm" />
             </div>
             <div>
-              <label class="block text-xs font-semibold text-slate-700 mb-1">Amount (Min 100 BDT ৳)</label>
-              <input type="number" id="wd-amount" min="100" max="50000" required placeholder="200" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm" />
+              <label class="block text-xs font-semibold text-slate-700 mb-1">Amount (Min 300 BDT ৳)</label>
+              <input type="number" id="wd-amount" min="300" max="50000" required placeholder="300" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm" />
             </div>
           </div>
           <button type="submit" class="w-full sm:w-auto px-6 py-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-semibold text-sm transition">Submit Withdrawal Request</button>
@@ -260,9 +271,13 @@
         </div>
       </section>
 
-      <!-- 6. DAILY TASKS -->
+      <!-- 6. DAILY TASKS (5% / 24h) -->
       <section id="view-tasks" class="hidden space-y-6">
-        <div><h2 class="text-2xl font-bold">Daily Tasks</h2><p class="text-sm text-slate-500">Complete daily tasks once per day to earn rewards</p></div>
+        <div>
+          <h2 class="text-2xl font-bold">Daily Tasks</h2>
+          <p class="text-sm text-slate-500">Earn 5% of your approved deposit every 24 hours across 5 tasks</p>
+        </div>
+        <div id="tasks-status-banner"></div>
         <div id="tasks-list" class="grid grid-cols-1 sm:grid-cols-2 gap-4"></div>
       </section>
 
