@@ -1,5 +1,6 @@
 let currentUser = null;
 let currentView = 'auth';
+let deferredInstallPrompt = null;
 
 const ALL_VIEWS = [
   'auth',
@@ -12,6 +13,32 @@ const ALL_VIEWS = [
   'history',
   'admin'
 ];
+
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('/sw.js').catch(() => {});
+}
+
+window.addEventListener('beforeinstallprompt', (e) => {
+  e.preventDefault();
+  deferredInstallPrompt = e;
+});
+
+window.addEventListener('appinstalled', () => {
+  deferredInstallPrompt = null;
+  document.getElementById('install-app-btn')?.classList.add('hidden');
+  document.getElementById('auth-install-card')?.classList.add('hidden');
+  showToast('My Income app installed!');
+});
+
+async function triggerInstallApp() {
+  if (deferredInstallPrompt) {
+    deferredInstallPrompt.prompt();
+    await deferredInstallPrompt.userChoice;
+    deferredInstallPrompt = null;
+    return;
+  }
+  showToast('Tap browser menu (⋮) and choose "Install app" or "Add to Home screen".');
+}
 
 function escapeHtml(str) {
   return String(str ?? '')
@@ -187,6 +214,17 @@ async function refreshUserSummary() {
 }
 
 async function initSession() {
+  if (window.matchMedia('(display-mode: standalone)').matches) {
+    document.getElementById('install-app-btn')?.classList.add('hidden');
+    document.getElementById('auth-install-card')?.classList.add('hidden');
+  }
+
+  if (window.location.hash === '#admin') {
+    updateChromeVisibility(false);
+    await navigateTo('admin');
+    return;
+  }
+
   try {
     await refreshUserSummary();
     updateChromeVisibility(true);
@@ -197,6 +235,13 @@ async function initSession() {
     await navigateTo('auth');
   }
 }
+
+window.addEventListener('hashchange', () => {
+  if (window.location.hash === '#admin') {
+    updateChromeVisibility(false);
+    navigateTo('admin');
+  }
+});
 
 // ==================== DASHBOARD & WALLET ====================
 
@@ -493,7 +538,7 @@ async function loadHistory() {
     .join('');
 }
 
-// ==================== ADMIN PORTAL ====================
+// ==================== ADMIN PORTAL (Only via /#admin) ====================
 
 async function checkAdminState() {
   const status = await api('/api/admin/status');
