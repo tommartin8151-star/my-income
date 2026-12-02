@@ -19,7 +19,7 @@
 
   <div id="toast-container" class="fixed top-4 right-4 left-4 md:left-auto md:w-96 z-50 space-y-2 pointer-events-none"></div>
 
-  <!-- Top Header (No Admin button for regular users) -->
+  <!-- Top Header -->
   <header class="sticky top-0 z-30 bg-white/90 backdrop-blur border-b border-slate-200">
     <div class="max-w-7xl mx-auto px-4 h-16 flex items-center justify-between">
       <div class="flex items-center gap-2.5">
@@ -50,7 +50,7 @@
   </header>
 
   <div class="max-w-7xl mx-auto flex">
-    <!-- Desktop Sidebar (No Admin link) -->
+    <!-- Desktop Sidebar -->
     <aside id="desktop-sidebar" class="hidden md:flex flex-col w-64 shrink-0 border-r border-slate-200 bg-white min-h-[calc(100vh-4rem)] p-4">
       <nav class="space-y-1">
         <button data-nav="dashboard" onclick="navigateTo('dashboard')" class="nav-btn w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium text-slate-600 hover:bg-slate-100">
@@ -91,6 +91,7 @@
             <button id="tab-login" onclick="switchAuthTab('login')" class="flex-1 py-3 text-sm font-semibold border-b-2 border-emerald-600 text-emerald-700">Login</button>
             <button id="tab-register" onclick="switchAuthTab('register')" class="flex-1 py-3 text-sm font-semibold border-b-2 border-transparent text-slate-500">Register</button>
           </div>
+
           <form id="login-form" onsubmit="handleLogin(event)" class="p-6 space-y-4">
             <div>
               <label class="block text-xs font-semibold text-slate-700 mb-1">Email Address</label>
@@ -101,7 +102,13 @@
               <input type="password" id="login-password" required placeholder="••••••••" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm" />
             </div>
             <button type="submit" class="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-sm">Sign In</button>
+            <div class="text-center">
+              <button type="button" onclick="switchAuthTab('forgot')" class="text-xs font-semibold text-emerald-700 hover:underline">
+                Forgot Password?
+              </button>
+            </div>
           </form>
+
           <form id="register-form" onsubmit="handleRegister(event)" class="hidden p-6 space-y-4">
             <div>
               <label class="block text-xs font-semibold text-slate-700 mb-1">Full Name</label>
@@ -125,6 +132,34 @@
             </div>
             <button type="submit" class="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-sm">Create Free Account</button>
           </form>
+
+          <!-- Forgot Password Box -->
+          <div id="forgot-box" class="hidden p-6 space-y-5">
+            <div class="flex items-center justify-between">
+              <h3 class="font-bold text-base">Reset Your Password</h3>
+              <button type="button" onclick="switchAuthTab('login')" class="text-xs font-semibold text-slate-500 hover:text-slate-900">← Back</button>
+            </div>
+
+            <form id="forgot-req-form" onsubmit="handleForgotRequest(event)" class="space-y-3">
+              <p class="text-xs text-slate-500">Step 1: Enter your registered email & mobile, then message Admin on WhatsApp to get a 6-digit code.</p>
+              <input type="email" id="forgot-email" required placeholder="Registered Email" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm" />
+              <input type="text" id="forgot-phone" required placeholder="Registered Mobile Number" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm" />
+              <button type="submit" class="w-full py-2.5 rounded-xl bg-slate-900 text-white font-semibold text-xs hover:bg-slate-800">Request 6-Digit Reset Code</button>
+            </form>
+
+            <div id="forgot-wa-box" class="hidden bg-green-50 border border-green-200 rounded-xl p-3 space-y-2">
+              <p class="text-xs text-green-900 font-semibold">Tap below to message Admin on WhatsApp for your reset code:</p>
+              <a id="forgot-wa-link" href="#" target="_blank" rel="noopener noreferrer" class="inline-flex items-center justify-center w-full py-2 rounded-lg bg-green-600 text-white text-xs font-bold">💬 Message Admin on WhatsApp</a>
+            </div>
+
+            <form id="forgot-reset-form" onsubmit="handleResetPassword(event)" class="space-y-3 pt-3 border-t border-slate-200">
+              <p class="text-xs text-slate-500">Step 2: Enter the 6-digit code from Admin and set your new password.</p>
+              <input type="email" id="reset-email" required placeholder="Registered Email" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm" />
+              <input type="text" id="reset-code" required maxlength="6" pattern="\d{6}" inputmode="numeric" placeholder="6-Digit Reset Code" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm" />
+              <input type="password" id="reset-new-password" required minlength="6" placeholder="New Password (min 6 chars)" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm" />
+              <button type="submit" class="w-full py-2.5 rounded-xl bg-emerald-600 text-white font-semibold text-xs hover:bg-emerald-700">Update Password</button>
+            </form>
+          </div>
         </div>
 
         <div id="auth-install-card" class="bg-white rounded-2xl border border-emerald-200 p-4 flex items-center justify-between gap-3 shadow-sm">
@@ -316,7 +351,7 @@
         <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden"><div id="history-list" class="divide-y divide-slate-100"></div></div>
       </section>
 
-      <!-- 9. ADMIN DASHBOARD (Hidden, accessed only via /#admin) -->
+      <!-- 9. ADMIN DASHBOARD (Only via /#admin) -->
       <section id="view-admin" class="hidden space-y-6">
         <div id="admin-auth-gate" class="max-w-md mx-auto bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
           <div class="bg-slate-900 p-6 text-white">
@@ -337,7 +372,7 @@
 
         <div id="admin-panel" class="hidden space-y-6">
           <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div><h2 class="text-2xl font-bold">Admin Dashboard</h2><p class="text-sm text-slate-500">Manage WhatsApp & payment numbers, send numbers, and approve requests</p></div>
+            <div><h2 class="text-2xl font-bold">Admin Dashboard</h2><p class="text-sm text-slate-500">Manage WhatsApp & payment numbers, reset codes, and approve requests</p></div>
             <div class="flex gap-2">
               <button onclick="loadAdminDashboard()" class="px-4 py-2 rounded-xl bg-white border border-slate-300 text-xs font-semibold hover:bg-slate-50">Refresh</button>
               <button onclick="logoutAdmin()" class="px-4 py-2 rounded-xl bg-rose-600 text-white text-xs font-semibold hover:bg-rose-700">Lock Admin</button>
@@ -369,6 +404,11 @@
             <h3 class="font-bold text-base mb-3">Withdrawal Requests</h3>
             <div id="adm-withdrawals-list" class="space-y-3"></div>
           </div>
+
+          <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
+            <h3 class="font-bold text-base mb-3">Password Reset Requests</h3>
+            <div id="adm-resets-list" class="space-y-3"></div>
+          </div>
         </div>
       </section>
     </main>
@@ -385,7 +425,7 @@
     </div>
   </nav>
 
-  <!-- Mobile More Drawer (No Admin link) -->
+  <!-- Mobile More Drawer -->
   <div id="mobile-more-modal" onclick="toggleMobileMore(false)" class="hidden fixed inset-0 z-40 bg-black/40 md:hidden items-end">
     <div onclick="event.stopPropagation()" class="w-full bg-white rounded-t-2xl p-5 space-y-2">
       <div class="w-10 h-1 bg-slate-300 rounded-full mx-auto mb-3"></div>
