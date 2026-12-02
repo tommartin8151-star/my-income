@@ -1,6 +1,7 @@
 let currentUser = null;
 let currentView = 'auth';
 let deferredInstallPrompt = null;
+let adminDataCache = null;
 
 const ALL_VIEWS = [
   'auth',
@@ -81,10 +82,14 @@ function statusBadge(status) {
   const map = {
     WAITING_NUMBER: 'bg-sky-100 text-sky-800',
     NUMBER_SENT: 'bg-indigo-100 text-indigo-800',
+    CODE_SENT: 'bg-indigo-100 text-indigo-800',
     PENDING: 'bg-amber-100 text-amber-800',
     APPROVED: 'bg-emerald-100 text-emerald-800',
     COMPLETED: 'bg-emerald-100 text-emerald-800',
-    REJECTED: 'bg-rose-100 text-rose-800'
+    USED: 'bg-emerald-100 text-emerald-800',
+    REJECTED: 'bg-rose-100 text-rose-800',
+    LOCKED: 'bg-rose-100 text-rose-800',
+    EXPIRED: 'bg-slate-200 text-slate-700'
   };
   return `<span class="text-[11px] font-bold px-2.5 py-0.5 rounded-full ${map[status] || 'bg-slate-100 text-slate-700'}">${escapeHtml(status)}</span>`;
 }
@@ -107,14 +112,15 @@ function toggleMobileMore(force) {
 }
 
 function switchAuthTab(tab) {
-  const isLogin = tab === 'login';
-  document.getElementById('login-form').classList.toggle('hidden', !isLogin);
-  document.getElementById('register-form').classList.toggle('hidden', isLogin);
+  document.getElementById('login-form').classList.toggle('hidden', tab !== 'login');
+  document.getElementById('register-form').classList.toggle('hidden', tab !== 'register');
+  document.getElementById('forgot-box').classList.toggle('hidden', tab !== 'forgot');
+
   document.getElementById('tab-login').className = `flex-1 py-3 text-sm font-semibold border-b-2 ${
-    isLogin ? 'border-emerald-600 text-emerald-700' : 'border-transparent text-slate-500'
+    tab === 'login' ? 'border-emerald-600 text-emerald-700' : 'border-transparent text-slate-500'
   }`;
   document.getElementById('tab-register').className = `flex-1 py-3 text-sm font-semibold border-b-2 ${
-    !isLogin ? 'border-emerald-600 text-emerald-700' : 'border-transparent text-slate-500'
+    tab === 'register' ? 'border-emerald-600 text-emerald-700' : 'border-transparent text-slate-500'
   }`;
 }
 
@@ -159,7 +165,7 @@ async function navigateTo(view) {
   if (view === 'admin') await checkAdminState();
 }
 
-// ==================== USER AUTH ====================
+// ==================== USER AUTH & FORGOT PASSWORD ====================
 
 async function handleLogin(e) {
   e.preventDefault();
@@ -193,6 +199,47 @@ async function handleRegister(e) {
     });
     showToast('Account created successfully!');
     await initSession();
+  } catch (err) {
+    showToast(err.message, 'error');
+  }
+}
+
+async function handleForgotRequest(e) {
+  e.preventDefault();
+  const email = document.getElementById('forgot-email').value.trim();
+  const phone = document.getElementById('forgot-phone').value.trim();
+  try {
+    const res = await api('/api/auth/forgot-password', {
+      method: 'POST',
+      body: JSON.stringify({ email, phone })
+    });
+    document.getElementById('reset-email').value = email;
+    document.getElementById('forgot-wa-link').href = res.whatsappUrl;
+    document.getElementById('forgot-wa-box').classList.remove('hidden');
+    showToast(res.message);
+  } catch (err) {
+    showToast(err.message, 'error');
+  }
+}
+
+async function handleResetPassword(e) {
+  e.preventDefault();
+  const email = document.getElementById('reset-email').value.trim();
+  try {
+    const res = await api('/api/auth/reset-password', {
+      method: 'POST',
+      body: JSON.stringify({
+        email,
+        code: document.getElementById('reset-code').value.trim(),
+        newPassword: document.getElementById('reset-new-password').value
+      })
+    });
+    showToast(res.message);
+    document.getElementById('forgot-req-form').reset();
+    document.getElementById('forgot-reset-form').reset();
+    document.getElementById('forgot-wa-box').classList.add('hidden');
+    document.getElementById('login-email').value = email;
+    switchAuthTab('login');
   } catch (err) {
     showToast(err.message, 'error');
   }
@@ -246,9 +293,18 @@ window.addEventListener('hashchange', () => {
 // ==================== DASHBOARD & WALLET ====================
 
 async function loadDashboard() {
-  const { user } = await refreshUserSummary();
+  const { user, notice } = await refreshUserSummary();
   document.getElementById('dash-name').textContent = user.name;
   document.getElementById('dash-balance').textContent = formatMoney(user.balance);
+
+  const noticeCard = document.getElementById('dash-notice-card');
+  if (notice && notice.enabled && notice.body) {
+    document.getElementById('dash-notice-title').textContent = `📢 ${notice.title || 'Notice'}`;
+    document.getElementById('dash-notice-body').textContent = notice.body;
+    noticeCard.classList.remove('hidden');
+  } else {
+    noticeCard.classList.add('hidden');
+  }
 
   const { transactions } = await api('/api/transactions');
   const list = document.getElementById('dash-recent-list');
@@ -384,7 +440,7 @@ async function loadDepositPage() {
     .join('');
 }
 
-// ==================== WITHDRAW, 5% TASKS (24H LOCK), REFERRALS, HISTORY ====================
+// ==================== WITHDRAW, 5% TASKS, REFERRALS, HISTORY ====================
 
 async function loadWithdrawPage() {
   await refreshUserSummary();
@@ -440,7 +496,7 @@ async function loadTasks() {
     banner.innerHTML = `
       <div class="bg-amber-50 border border-amber-200 rounded-2xl p-5 space-y-3">
         <p class="font-bold text-amber-900">🔒 Daily Tasks Locked</p>
-        <p class="text-sm text-amber-800">Deposit at least <strong>1,000 BDT</strong> (approved by Admin) to unlock 5 daily tasks worth <strong>5% of your deposit every 24 hours</strong>.</p>
+        <p class="text-sm text-amber-800">Deposit at least <strong>1,000 BDT</strong> (approved by Admin) to unlock daily tasks worth <strong>5% of your deposit every 24 hours</strong>.</p>
         <button onclick="navigateTo('deposit')" class="px-5 py-2.5 rounded-xl bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700">Deposit Now</button>
       </div>`;
     list.innerHTML = '';
@@ -538,7 +594,24 @@ async function loadHistory() {
     .join('');
 }
 
-// ==================== ADMIN PORTAL (Only via /#admin) ====================
+// ==================== ADMIN PORTAL ====================
+
+function goHomeFromAdmin() {
+  window.location.hash = '';
+  initSession();
+}
+
+function switchAdminTab(tab) {
+  ['requests', 'users', 'content', 'history'].forEach((t) => {
+    document.getElementById(`adm-tab-${t}`).classList.toggle('hidden', t !== tab);
+  });
+  document.querySelectorAll('.adm-tab-btn').forEach((btn) => {
+    const active = btn.dataset.admTab === tab;
+    btn.className = `adm-tab-btn py-2 px-3 rounded-xl text-xs font-bold ${
+      active ? 'bg-slate-900 text-white' : 'text-slate-600 hover:bg-slate-100'
+    }`;
+  });
+}
 
 async function checkAdminState() {
   const status = await api('/api/admin/status');
@@ -597,6 +670,8 @@ async function logoutAdmin() {
 
 async function loadAdminDashboard() {
   const data = await api('/api/admin/dashboard');
+  adminDataCache = data;
+
   document.getElementById('adm-users-count').textContent = data.counts.total_users;
   document.getElementById('adm-dep-count').textContent = data.counts.pending_deposits;
   document.getElementById('adm-wd-count').textContent = data.counts.pending_withdrawals;
@@ -605,6 +680,11 @@ async function loadAdminDashboard() {
   document.getElementById('adm-bkash').value = data.payment_numbers.bkash_number;
   document.getElementById('adm-nagad').value = data.payment_numbers.nagad_number;
 
+  document.getElementById('adm-notice-enabled').checked = Boolean(data.notice?.enabled);
+  document.getElementById('adm-notice-title').value = data.notice?.title || '';
+  document.getElementById('adm-notice-body').value = data.notice?.body || '';
+
+  // Deposits
   const depList = document.getElementById('adm-deposits-list');
   if (!data.deposits.length) {
     depList.innerHTML = '<p class="text-sm text-slate-400">No deposits found.</p>';
@@ -622,14 +702,8 @@ async function loadAdminDashboard() {
                 <span class="font-bold text-sm">#${code} • ${escapeHtml(d.user_name)}</span>
                 ${statusBadge(d.status)}
               </div>
-              <p class="text-xs text-slate-600 mt-1">
-                ${escapeHtml(d.method)} • Amount: <strong>${formatMoney(d.amount)}</strong> • User Phone: ${escapeHtml(d.user_phone)}
-              </p>
-              ${
-                d.trx_id
-                  ? `<p class="text-xs text-slate-700 mt-0.5">Sender: <strong>${escapeHtml(d.sender_number)}</strong> • TrxID: <span class="font-mono font-bold">${escapeHtml(d.trx_id)}</span></p>`
-                  : ''
-              }
+              <p class="text-xs text-slate-600 mt-1">${escapeHtml(d.method)} • Amount: <strong>${formatMoney(d.amount)}</strong> • User Phone: ${escapeHtml(d.user_phone)}</p>
+              ${d.trx_id ? `<p class="text-xs text-slate-700 mt-0.5">Sender: <strong>${escapeHtml(d.sender_number)}</strong> • TrxID: <span class="font-mono font-bold">${escapeHtml(d.trx_id)}</span></p>` : ''}
             </div>
             ${
               d.status === 'PENDING'
@@ -640,7 +714,6 @@ async function loadAdminDashboard() {
                 : ''
             }
           </div>
-
           ${
             d.status === 'WAITING_NUMBER' || d.status === 'NUMBER_SENT'
               ? `<form onsubmit="adminAssignNumber(event, '${id}')" class="flex flex-col sm:flex-row gap-2">
@@ -657,6 +730,7 @@ async function loadAdminDashboard() {
       .join('');
   }
 
+  // Withdrawals
   const wdList = document.getElementById('adm-withdrawals-list');
   if (!data.withdrawals.length) {
     wdList.innerHTML = '<p class="text-sm text-slate-400">No withdrawals found.</p>';
@@ -670,9 +744,7 @@ async function loadAdminDashboard() {
               <span class="font-bold text-sm">${escapeHtml(w.user_name)}</span>
               ${statusBadge(w.status)}
             </div>
-            <p class="text-xs text-slate-600 mt-1">
-              ${escapeHtml(w.method)} • Amount: <strong>${formatMoney(w.amount)}</strong> • Account: <span class="font-mono font-semibold">${escapeHtml(w.account_number)}</span>
-            </p>
+            <p class="text-xs text-slate-600 mt-1">${escapeHtml(w.method)} • Amount: <strong>${formatMoney(w.amount)}</strong> • Account: <span class="font-mono font-semibold">${escapeHtml(w.account_number)}</span></p>
             <p class="text-xs text-slate-400">${escapeHtml(w.user_email)} • ${escapeHtml(w.created_at)}</p>
           </div>
           ${
@@ -686,6 +758,239 @@ async function loadAdminDashboard() {
         </div>`
       )
       .join('');
+  }
+
+  // Password Resets
+  const resetList = document.getElementById('adm-resets-list');
+  const resets = data.passwordResets || [];
+  if (!resets.length) {
+    resetList.innerHTML = '<p class="text-sm text-slate-400">No password reset requests.</p>';
+  } else {
+    resetList.innerHTML = resets
+      .map((r) => {
+        const id = escapeHtml(r.id);
+        return `
+        <div class="p-4 rounded-xl border border-slate-200 bg-slate-50 space-y-2">
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div>
+              <div class="flex items-center gap-2">
+                <span class="font-bold text-sm">${escapeHtml(r.user_name)}</span>
+                ${statusBadge(r.status)}
+              </div>
+              <p class="text-xs text-slate-600 mt-1">Email: ${escapeHtml(r.email)} • Mobile: <strong>${escapeHtml(r.phone)}</strong></p>
+              <p class="text-xs text-slate-400">${escapeHtml(r.created_at)}</p>
+            </div>
+            ${
+              r.status === 'PENDING' || r.status === 'CODE_SENT'
+                ? `<div class="flex gap-2 shrink-0">
+                    <button onclick="adminGenerateResetCode('${id}')" class="px-3.5 py-2 rounded-lg bg-indigo-600 text-white text-xs font-semibold hover:bg-indigo-700">Generate 6-Digit Code</button>
+                    <button onclick="adminRejectReset('${id}')" class="px-3.5 py-2 rounded-lg bg-rose-600 text-white text-xs font-semibold hover:bg-rose-700">Reject</button>
+                  </div>`
+                : ''
+            }
+          </div>
+          <div id="reset-code-out-${id}"></div>
+        </div>`;
+      })
+      .join('');
+  }
+
+  renderAdminUsers();
+  renderAdminTasks();
+  renderAdminTransactions();
+}
+
+function renderAdminUsers() {
+  if (!adminDataCache) return;
+  const q = (document.getElementById('adm-user-search')?.value || '').trim().toLowerCase();
+  const users = (adminDataCache.users || []).filter(
+    (u) =>
+      !q ||
+      String(u.name).toLowerCase().includes(q) ||
+      String(u.phone).toLowerCase().includes(q) ||
+      String(u.email).toLowerCase().includes(q)
+  );
+  const el = document.getElementById('adm-users-list');
+  if (!users.length) {
+    el.innerHTML = '<p class="text-sm text-slate-400">No users found.</p>';
+    return;
+  }
+  el.innerHTML = users
+    .map(
+      (u) => `
+      <div class="p-3.5 rounded-xl border border-slate-200 bg-slate-50 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+        <div>
+          <p class="font-bold text-sm text-slate-900">${escapeHtml(u.name)} <span class="text-[11px] font-mono text-slate-500">(${escapeHtml(u.referral_code)})</span></p>
+          <p class="text-slate-600 mt-0.5">Phone: <strong>${escapeHtml(u.phone)}</strong> • Email: ${escapeHtml(u.email)}</p>
+          <p class="text-slate-400">Joined: ${escapeHtml(u.created_at)}</p>
+        </div>
+        <div class="sm:text-right">
+          <p class="font-extrabold text-sm text-emerald-700">Balance: ${formatMoney(u.balance)}</p>
+          <p class="text-slate-500">Approved Deposit: ${formatMoney(u.total_deposited)}</p>
+        </div>
+      </div>`
+    )
+    .join('');
+}
+
+function renderAdminTasks() {
+  if (!adminDataCache) return;
+  const tasks = adminDataCache.tasks || [];
+  const el = document.getElementById('adm-tasks-list');
+  if (!tasks.length) {
+    el.innerHTML = '<p class="text-sm text-slate-400">No tasks found.</p>';
+    return;
+  }
+  el.innerHTML = tasks
+    .map((t) => {
+      const id = escapeHtml(t.id);
+      return `
+      <div class="p-3.5 rounded-xl border border-slate-200 bg-slate-50 space-y-2 text-xs">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          <input type="text" id="edit-task-title-${id}" value="${escapeHtml(t.title)}" class="px-3 py-2 rounded-lg border border-slate-300 bg-white font-semibold" />
+          <input type="text" id="edit-task-desc-${id}" value="${escapeHtml(t.description)}" class="px-3 py-2 rounded-lg border border-slate-300 bg-white" />
+        </div>
+        <div class="flex flex-wrap gap-2">
+          <button type="button" onclick="adminEditTask('${id}')" class="px-3 py-1.5 rounded-lg bg-slate-900 text-white font-semibold">Save</button>
+          <button type="button" onclick="adminToggleTask('${id}')" class="px-3 py-1.5 rounded-lg font-semibold ${t.active ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}">${t.active ? 'Active' : 'Paused'}</button>
+          <button type="button" onclick="adminDeleteTask('${id}')" class="px-3 py-1.5 rounded-lg bg-rose-100 text-rose-700 font-semibold">Delete</button>
+        </div>
+      </div>`;
+    })
+    .join('');
+}
+
+function renderAdminTransactions() {
+  if (!adminDataCache) return;
+  const q = (document.getElementById('adm-tx-search')?.value || '').trim().toLowerCase();
+  const txs = (adminDataCache.transactions || []).filter(
+    (t) =>
+      !q ||
+      String(t.description).toLowerCase().includes(q) ||
+      String(t.type).toLowerCase().includes(q) ||
+      String(t.status).toLowerCase().includes(q)
+  );
+  const el = document.getElementById('adm-tx-list');
+  if (!txs.length) {
+    el.innerHTML = '<p class="text-sm text-slate-400">No transactions found.</p>';
+    return;
+  }
+  el.innerHTML = txs
+    .map(
+      (t) => `
+      <div class="p-3 rounded-xl border border-slate-200 bg-slate-50 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+        <div>
+          <p class="font-semibold text-slate-900">${escapeHtml(t.description)}</p>
+          <p class="text-slate-400">${escapeHtml(t.type)} • ${escapeHtml(t.created_at)}</p>
+        </div>
+        <div class="flex items-center gap-2 shrink-0">
+          <span class="font-bold">${formatMoney(t.amount)}</span>
+          ${statusBadge(t.status)}
+        </div>
+      </div>`
+    )
+    .join('');
+}
+
+async function handleUpdateNotice(e) {
+  e.preventDefault();
+  try {
+    const res = await api('/api/admin/notice', {
+      method: 'PUT',
+      body: JSON.stringify({
+        enabled: document.getElementById('adm-notice-enabled').checked,
+        title: document.getElementById('adm-notice-title').value,
+        body: document.getElementById('adm-notice-body').value
+      })
+    });
+    showToast(res.message);
+    await loadAdminDashboard();
+  } catch (err) {
+    showToast(err.message, 'error');
+  }
+}
+
+async function handleAddTask(e) {
+  e.preventDefault();
+  try {
+    const res = await api('/api/admin/tasks', {
+      method: 'POST',
+      body: JSON.stringify({
+        title: document.getElementById('adm-task-title').value,
+        description: document.getElementById('adm-task-desc').value
+      })
+    });
+    showToast(res.message);
+    e.target.reset();
+    await loadAdminDashboard();
+  } catch (err) {
+    showToast(err.message, 'error');
+  }
+}
+
+async function adminEditTask(id) {
+  try {
+    const res = await api(`/api/admin/tasks/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify({
+        title: document.getElementById(`edit-task-title-${id}`).value,
+        description: document.getElementById(`edit-task-desc-${id}`).value
+      })
+    });
+    showToast(res.message);
+    await loadAdminDashboard();
+  } catch (err) {
+    showToast(err.message, 'error');
+  }
+}
+
+async function adminToggleTask(id) {
+  try {
+    const res = await api(`/api/admin/tasks/${id}/toggle`, { method: 'PATCH' });
+    showToast(res.message);
+    await loadAdminDashboard();
+  } catch (err) {
+    showToast(err.message, 'error');
+  }
+}
+
+async function adminDeleteTask(id) {
+  try {
+    const res = await api(`/api/admin/tasks/${id}`, { method: 'DELETE' });
+    showToast(res.message);
+    await loadAdminDashboard();
+  } catch (err) {
+    showToast(err.message, 'error');
+  }
+}
+
+async function adminGenerateResetCode(id) {
+  try {
+    const res = await api(`/api/admin/password-resets/${id}/generate-code`, { method: 'POST' });
+    const box = document.getElementById(`reset-code-out-${id}`);
+    if (box) {
+      box.innerHTML = `
+        <div class="p-3 rounded-xl bg-emerald-50 border border-emerald-200 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <span>Reset Code (15 min): <strong class="text-base tracking-widest font-mono text-emerald-900">${escapeHtml(res.code)}</strong></span>
+          <div class="flex gap-2">
+            <button type="button" onclick="copyText('${escapeHtml(res.code)}')" class="px-3 py-1.5 rounded-lg bg-slate-900 text-white font-semibold">Copy</button>
+            <a href="${escapeHtml(res.whatsappUrl)}" target="_blank" rel="noopener noreferrer" class="px-3 py-1.5 rounded-lg bg-green-600 text-white font-semibold">💬 Send on WhatsApp</a>
+          </div>
+        </div>`;
+    }
+    showToast(res.message);
+  } catch (err) {
+    showToast(err.message, 'error');
+  }
+}
+
+async function adminRejectReset(id) {
+  try {
+    const res = await api(`/api/admin/password-resets/${id}/reject`, { method: 'POST' });
+    showToast(res.message);
+    await loadAdminDashboard();
+  } catch (err) {
+    showToast(err.message, 'error');
   }
 }
 
