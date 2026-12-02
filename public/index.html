@@ -139,19 +139,16 @@
               <h3 class="font-bold text-base">Reset Your Password</h3>
               <button type="button" onclick="switchAuthTab('login')" class="text-xs font-semibold text-slate-500 hover:text-slate-900">← Back</button>
             </div>
-
             <form id="forgot-req-form" onsubmit="handleForgotRequest(event)" class="space-y-3">
               <p class="text-xs text-slate-500">Step 1: Enter your registered email & mobile, then message Admin on WhatsApp to get a 6-digit code.</p>
               <input type="email" id="forgot-email" required placeholder="Registered Email" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm" />
               <input type="text" id="forgot-phone" required placeholder="Registered Mobile Number" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm" />
               <button type="submit" class="w-full py-2.5 rounded-xl bg-slate-900 text-white font-semibold text-xs hover:bg-slate-800">Request 6-Digit Reset Code</button>
             </form>
-
             <div id="forgot-wa-box" class="hidden bg-green-50 border border-green-200 rounded-xl p-3 space-y-2">
               <p class="text-xs text-green-900 font-semibold">Tap below to message Admin on WhatsApp for your reset code:</p>
               <a id="forgot-wa-link" href="#" target="_blank" rel="noopener noreferrer" class="inline-flex items-center justify-center w-full py-2 rounded-lg bg-green-600 text-white text-xs font-bold">💬 Message Admin on WhatsApp</a>
             </div>
-
             <form id="forgot-reset-form" onsubmit="handleResetPassword(event)" class="space-y-3 pt-3 border-t border-slate-200">
               <p class="text-xs text-slate-500">Step 2: Enter the 6-digit code from Admin and set your new password.</p>
               <input type="email" id="reset-email" required placeholder="Registered Email" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm" />
@@ -178,7 +175,7 @@
             <div>
               <p class="text-emerald-100 text-xs font-semibold uppercase tracking-wider">Hello, <span id="dash-name">User</span></p>
               <h2 class="text-3xl sm:text-4xl font-extrabold mt-1" id="dash-balance">0.00 BDT ৳</h2>
-              <p class="text-xs text-emerald-100 mt-1">Deposit 1,000–10,000 BDT to earn 5% daily via 5 tasks</p>
+              <p class="text-xs text-emerald-100 mt-1">Deposit 1,000–10,000 BDT to earn 5% daily via tasks</p>
             </div>
             <div class="flex gap-2.5">
               <button onclick="navigateTo('deposit')" class="flex-1 sm:flex-none px-4 py-2.5 rounded-xl bg-white text-emerald-700 font-semibold text-sm hover:bg-emerald-50 transition">+ Deposit</button>
@@ -186,6 +183,13 @@
             </div>
           </div>
         </div>
+
+        <!-- Admin Notice Banner -->
+        <div id="dash-notice-card" class="hidden bg-amber-50 border border-amber-200 rounded-2xl p-4 space-y-1">
+          <p id="dash-notice-title" class="font-bold text-sm text-amber-900"></p>
+          <p id="dash-notice-body" class="text-xs sm:text-sm text-amber-800 whitespace-pre-line"></p>
+        </div>
+
         <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
           <button onclick="navigateTo('tasks')" class="bg-white p-4 rounded-2xl border border-slate-200 hover:border-emerald-400 text-left transition shadow-sm">
             <span class="text-2xl">✅</span><p class="font-bold text-sm mt-2">Daily Tasks</p><p class="text-xs text-slate-500">5% reward / 24h</p>
@@ -233,7 +237,7 @@
         </div>
 
         <div class="bg-amber-50 border border-amber-200 rounded-2xl p-4 text-xs sm:text-sm text-amber-900">
-          <strong>Important:</strong> Deposit amounts are 1,000 to 10,000 BDT (in steps of 1,000). Daily Tasks pay <strong>5% of your approved deposit</strong> every 24 hours across 5 tasks. Balance updates only after Admin approval.
+          <strong>Important:</strong> Deposit amounts are 1,000 to 10,000 BDT (in steps of 1,000). Daily Tasks pay <strong>5% of your approved deposit</strong> every 24 hours. Balance updates only after Admin approval.
         </div>
 
         <form onsubmit="handleRequestDeposit(event)" class="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm space-y-4">
@@ -317,7 +321,7 @@
       <section id="view-tasks" class="hidden space-y-6">
         <div>
           <h2 class="text-2xl font-bold">Daily Tasks</h2>
-          <p class="text-sm text-slate-500">Earn 5% of your approved deposit every 24 hours across 5 tasks</p>
+          <p class="text-sm text-slate-500">Earn 5% of your approved deposit every 24 hours</p>
         </div>
         <div id="tasks-status-banner"></div>
         <div id="tasks-list" class="grid grid-cols-1 sm:grid-cols-2 gap-4"></div>
@@ -370,44 +374,110 @@
           </form>
         </div>
 
-        <div id="admin-panel" class="hidden space-y-6">
+        <div id="admin-panel" class="hidden space-y-5">
           <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div><h2 class="text-2xl font-bold">Admin Dashboard</h2><p class="text-sm text-slate-500">Manage WhatsApp & payment numbers, reset codes, and approve requests</p></div>
-            <div class="flex gap-2">
-              <button onclick="loadAdminDashboard()" class="px-4 py-2 rounded-xl bg-white border border-slate-300 text-xs font-semibold hover:bg-slate-50">Refresh</button>
-              <button onclick="logoutAdmin()" class="px-4 py-2 rounded-xl bg-rose-600 text-white text-xs font-semibold hover:bg-rose-700">Lock Admin</button>
+            <div><h2 class="text-2xl font-bold">Admin Dashboard</h2><p class="text-sm text-slate-500">Full platform management</p></div>
+            <div class="flex flex-wrap gap-2">
+              <button onclick="loadAdminDashboard()" class="px-3.5 py-2 rounded-xl bg-white border border-slate-300 text-xs font-semibold hover:bg-slate-50">Refresh</button>
+              <button onclick="goHomeFromAdmin()" class="px-3.5 py-2 rounded-xl bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700">🏠 Home</button>
+              <button onclick="logoutAdmin()" class="px-3.5 py-2 rounded-xl bg-rose-600 text-white text-xs font-semibold hover:bg-rose-700">Lock Admin</button>
             </div>
           </div>
 
           <div class="grid grid-cols-3 gap-3">
-            <div class="bg-white p-4 rounded-2xl border border-slate-200"><p class="text-xs text-slate-500 font-semibold">Total Users</p><p id="adm-users-count" class="text-2xl font-extrabold mt-1">0</p></div>
-            <div class="bg-white p-4 rounded-2xl border border-slate-200"><p class="text-xs text-slate-500 font-semibold">Pending Deposits</p><p id="adm-dep-count" class="text-2xl font-extrabold text-amber-600 mt-1">0</p></div>
-            <div class="bg-white p-4 rounded-2xl border border-slate-200"><p class="text-xs text-slate-500 font-semibold">Pending Withdraws</p><p id="adm-wd-count" class="text-2xl font-extrabold text-indigo-600 mt-1">0</p></div>
+            <button onclick="switchAdminTab('users')" class="bg-white p-4 rounded-2xl border border-slate-200 text-left hover:border-emerald-400 transition">
+              <p class="text-xs text-slate-500 font-semibold">Total Users</p>
+              <p id="adm-users-count" class="text-2xl font-extrabold mt-1">0</p>
+            </button>
+            <button onclick="switchAdminTab('requests')" class="bg-white p-4 rounded-2xl border border-slate-200 text-left hover:border-amber-400 transition">
+              <p class="text-xs text-slate-500 font-semibold">Pending Deposits</p>
+              <p id="adm-dep-count" class="text-2xl font-extrabold text-amber-600 mt-1">0</p>
+            </button>
+            <button onclick="switchAdminTab('requests')" class="bg-white p-4 rounded-2xl border border-slate-200 text-left hover:border-indigo-400 transition">
+              <p class="text-xs text-slate-500 font-semibold">Pending Withdraws</p>
+              <p id="adm-wd-count" class="text-2xl font-extrabold text-indigo-600 mt-1">0</p>
+            </button>
           </div>
 
-          <form onsubmit="handleUpdateNumbers(event)" class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-4">
-            <h3 class="font-bold text-base">Manage WhatsApp, bKash & Nagad Numbers</h3>
-            <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
-              <div><label class="block text-xs font-semibold text-slate-700 mb-1">Admin WhatsApp Number</label><input type="text" id="adm-whatsapp" required placeholder="017XXXXXXXX" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm" /></div>
-              <div><label class="block text-xs font-semibold text-slate-700 mb-1">bKash Number</label><input type="text" id="adm-bkash" required class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm" /></div>
-              <div><label class="block text-xs font-semibold text-slate-700 mb-1">Nagad Number</label><input type="text" id="adm-nagad" required class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm" /></div>
+          <!-- Admin Navigation Tabs -->
+          <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 bg-white p-1.5 rounded-2xl border border-slate-200">
+            <button data-adm-tab="requests" onclick="switchAdminTab('requests')" class="adm-tab-btn py-2 px-3 rounded-xl text-xs font-bold bg-slate-900 text-white">Requests</button>
+            <button data-adm-tab="users" onclick="switchAdminTab('users')" class="adm-tab-btn py-2 px-3 rounded-xl text-xs font-bold text-slate-600 hover:bg-slate-100">Users List</button>
+            <button data-adm-tab="content" onclick="switchAdminTab('content')" class="adm-tab-btn py-2 px-3 rounded-xl text-xs font-bold text-slate-600 hover:bg-slate-100">Tasks & Notice</button>
+            <button data-adm-tab="history" onclick="switchAdminTab('history')" class="adm-tab-btn py-2 px-3 rounded-xl text-xs font-bold text-slate-600 hover:bg-slate-100">Numbers & Logs</button>
+          </div>
+
+          <!-- Tab 1: Requests (Deposits, Withdrawals, Password Resets) -->
+          <div id="adm-tab-requests" class="space-y-5">
+            <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
+              <h3 class="font-bold text-base mb-3">Deposit Requests</h3>
+              <div id="adm-deposits-list" class="space-y-3"></div>
             </div>
-            <button type="submit" class="px-5 py-2.5 rounded-xl bg-slate-900 text-white text-sm font-semibold hover:bg-slate-800">Save Numbers</button>
-          </form>
-
-          <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
-            <h3 class="font-bold text-base mb-3">Deposit Requests</h3>
-            <div id="adm-deposits-list" class="space-y-3"></div>
+            <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
+              <h3 class="font-bold text-base mb-3">Withdrawal Requests</h3>
+              <div id="adm-withdrawals-list" class="space-y-3"></div>
+            </div>
+            <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
+              <h3 class="font-bold text-base mb-3">Password Reset Requests</h3>
+              <div id="adm-resets-list" class="space-y-3"></div>
+            </div>
           </div>
 
-          <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
-            <h3 class="font-bold text-base mb-3">Withdrawal Requests</h3>
-            <div id="adm-withdrawals-list" class="space-y-3"></div>
+          <!-- Tab 2: Registered Users List -->
+          <div id="adm-tab-users" class="hidden space-y-4">
+            <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-4">
+              <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <h3 class="font-bold text-base">All Registered Users</h3>
+                <input type="text" id="adm-user-search" oninput="renderAdminUsers()" placeholder="Search name, phone or email..." class="px-3.5 py-2 rounded-xl border border-slate-300 text-xs w-full sm:w-64" />
+              </div>
+              <div id="adm-users-list" class="space-y-2.5"></div>
+            </div>
           </div>
 
-          <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
-            <h3 class="font-bold text-base mb-3">Password Reset Requests</h3>
-            <div id="adm-resets-list" class="space-y-3"></div>
+          <!-- Tab 3: Notice Board & Manage Tasks -->
+          <div id="adm-tab-content" class="hidden space-y-5">
+            <form onsubmit="handleUpdateNotice(event)" class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-4">
+              <div class="flex items-center justify-between">
+                <h3 class="font-bold text-base">Site Notice & Rules</h3>
+                <label class="flex items-center gap-2 text-xs font-semibold text-slate-700">
+                  <input type="checkbox" id="adm-notice-enabled" class="rounded" /> Show on User Dashboard
+                </label>
+              </div>
+              <input type="text" id="adm-notice-title" placeholder="Notice Title (e.g. Important Rules)" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm" />
+              <textarea id="adm-notice-body" rows="3" placeholder="Write notice or rules for your users..." class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm"></textarea>
+              <button type="submit" class="px-5 py-2.5 rounded-xl bg-slate-900 text-white text-sm font-semibold hover:bg-slate-800">Save Notice</button>
+            </form>
+
+            <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-4">
+              <h3 class="font-bold text-base">Manage Daily Tasks (5% / 24h divided among active tasks)</h3>
+              <form onsubmit="handleAddTask(event)" class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <input type="text" id="adm-task-title" required placeholder="New Task Title" class="px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm" />
+                <input type="text" id="adm-task-desc" required placeholder="Task Description" class="px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm" />
+                <button type="submit" class="px-4 py-2.5 rounded-xl bg-emerald-600 text-white text-sm font-semibold hover:bg-emerald-700">+ Add Task</button>
+              </form>
+              <div id="adm-tasks-list" class="space-y-3"></div>
+            </div>
+          </div>
+
+          <!-- Tab 4: Payment Numbers & All Platform Transactions -->
+          <div id="adm-tab-history" class="hidden space-y-5">
+            <form onsubmit="handleUpdateNumbers(event)" class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-4">
+              <h3 class="font-bold text-base">Manage WhatsApp, bKash & Nagad Numbers</h3>
+              <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div><label class="block text-xs font-semibold text-slate-700 mb-1">Admin WhatsApp Number</label><input type="text" id="adm-whatsapp" required placeholder="017XXXXXXXX" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm" /></div>
+                <div><label class="block text-xs font-semibold text-slate-700 mb-1">bKash Number</label><input type="text" id="adm-bkash" required class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm" /></div>
+                <div><label class="block text-xs font-semibold text-slate-700 mb-1">Nagad Number</label><input type="text" id="adm-nagad" required class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm" /></div>
+              </div>
+              <button type="submit" class="px-5 py-2.5 rounded-xl bg-slate-900 text-white text-sm font-semibold hover:bg-slate-800">Save Numbers</button>
+            </form>
+
+            <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-4">
+              <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <h3 class="font-bold text-base">All Platform Transactions</h3>
+                <input type="text" id="adm-tx-search" oninput="renderAdminTransactions()" placeholder="Search TrxID or description..." class="px-3.5 py-2 rounded-xl border border-slate-300 text-xs w-full sm:w-64" />
+              </div>
+              <div id="adm-tx-list" class="space-y-2.5 max-h-96 overflow-y-auto"></div>
+            </div>
           </div>
         </div>
       </section>
