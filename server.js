@@ -19,9 +19,10 @@ const MIN_DEPOSIT = 1000;
 const MAX_DEPOSIT = 10000;
 const MIN_WITHDRAW = 300;
 const MAX_WITHDRAW = 50000;
-const DAILY_PERCENT = 0.05; // 5% of approved deposits per 24h
+const DAILY_PERCENT = 0.05;
 const TASK_COUNT = 5;
-const TASK_COOLDOWN_MS = 24 * 60 * 60 * 1000; // 24 hours
+const TASK_COOLDOWN_MS = 24 * 60 * 60 * 1000;
+const RESET_CODE_TTL_MS = 15 * 60 * 1000;
 
 function loadServiceAccount() {
   const candidates = ['/etc/secrets/firebase.json', path.join(__dirname, 'firebase.json')];
@@ -66,6 +67,7 @@ class FirestoreStore extends session.Store {
 
 const nowIso = () => new Date(Date.now() + 6 * 60 * 60 * 1000).toISOString().replace('T', ' ').slice(0, 19);
 const sortByNewest = (arr) => arr.sort((a, b) => (b.created_at_ms || 0) - (a.created_at_ms || 0));
+const sha256 = (str) => crypto.createHash('sha256').update(String(str)).digest('hex');
 
 function generateReferralCode() {
   return 'MI' + crypto.randomBytes(3).toString('hex').toUpperCase();
@@ -77,9 +79,9 @@ function formatBdWhatsapp(raw) {
   return digits;
 }
 
-function safePinCompare(inputPin, expectedPin) {
-  const a = Buffer.from(String(inputPin || ''));
-  const b = Buffer.from(String(expectedPin || ''));
+function safeCompare(inputVal, expectedVal) {
+  const a = Buffer.from(String(inputVal || ''));
+  const b = Buffer.from(String(expectedVal || ''));
   if (a.length !== b.length) return false;
   return crypto.timingSafeEqual(a, b);
 }
@@ -190,7 +192,7 @@ async function requireAdmin(req, res, next) {
   next();
 }
 
-// ==================== AUTH ====================
+// ==================== AUTH & FORGOT PASSWORD ====================
 
 app.post('/api/auth/register', async (req, res) => {
   const { name, phone, email, password, referralCode } = req.body;
@@ -279,6 +281,98 @@ app.post('/api/auth/login', async (req, res) => {
 app.post('/api/auth/logout', (req, res) => {
   req.session.userId = null;
   res.json({ message: 'Logged out.' });
+});
+
+// Step 1: User submits email & registered phone to request a reset code
+app.post('/api/auth/forgot-password', async (req, res) => {
+  const email = String(req.body.email || '').trim().toLowerCase();
+  const phone = String(req.body.phone || '').trim();
+  if (!email || !phone) return res.status(400).json({ error: 'Email and mobile number are required.' });
+
+  const setSnap = await db.collection('settings').doc('main').get();
+  const waDigits = formatBdWhatsapp(setSnap.data()?.admin_whatsapp || '');
+  const waMsg = `Assalamu Alaikum Admin,\nI forgot my My Income password.\nEmail: ${email}\nMobile: ${phone}\nPlease send me a 6-digit password reset code.`;
+  const whatsappUrl = `https://wa.me/${waDigits}?text=${encodeURIComponent(waMsg)}`;
+
+  const q = await db.collection('users').where('email', '==', email).limit(1).get();
+  if (!q.empty) {
+    const u = q.docs[0].data();
+    // Never allow resetting Admin from public user form
+    if (!u.is_admin && String(u.phone || '').trim() === phone) {
+      const ref = db.collection('password_resets').doc();
+      await ref.set({
+        id: ref.id,
+        user_id: q.docs[0].id,
+        user_name: u.name,
+        email,
+        phone,
+        status: 'PENDING',
+        code_hash: null,
+        attempts: 0,
+        expires_at_ms: 0,
+        created_at: nowIso(),
+        created_at_ms: Date.now()
+      });
+    }
+  }
+
+  res.json({
+    whatsappUrl,
+    message: 'If your email and mobile match, a reset request was sent. Contact Admin on WhatsApp for your 6-digit code.'
+  });
+});
+
+// Step 2: User enters 6-digit reset code + new password
+app.post('/api/auth/reset-password', async (req, res) => {
+  const email = String(req.body.email || '').trim().toLowerCase();
+  const code = String(req.body.code || '').trim();
+  const newPassword = String(req.body.newPassword || '');
+
+  if (!email || !/^\d{6}$/.test(code)) {
+    return res.status(400).json({ error: 'Enter your email and valid 6-digit reset code.' });
+  }
+  if (newPassword.length < 6) {
+    return res.status(400).json({ error: 'New password must be at least 6 characters.' });
+  }
+
+  try {
+    await db.runTransaction(async (tx) => {
+      const q = await tx.get(db.collection('password_resets').where('email', '==', email));
+      const docs = sortByNewest(q.docs.map((d) => ({ ref: d.ref, ...d.data() })));
+      const active = docs.find((d) => d.status === 'CODE_SENT');
+
+      if (!active) throw new Error('NO_ACTIVE_CODE');
+      if (Date.now() > Number(active.expires_at_ms || 0)) {
+        tx.update(active.ref, { status: 'EXPIRED' });
+        throw new Error('EXPIRED');
+      }
+      if (Number(active.attempts || 0) >= 5) {
+        tx.update(active.ref, { status: 'LOCKED' });
+        throw new Error('TOO_MANY_ATTEMPTS');
+      }
+
+      if (!safeCompare(sha256(code), active.code_hash)) {
+        const nextAttempts = Number(active.attempts || 0) + 1;
+        tx.update(active.ref, {
+          attempts: nextAttempts,
+          status: nextAttempts >= 5 ? 'LOCKED' : 'CODE_SENT'
+        });
+        throw new Error('WRONG_CODE');
+      }
+
+      const newHash = bcrypt.hashSync(newPassword, 10);
+      tx.update(db.collection('users').doc(active.user_id), { password_hash: newHash });
+      tx.update(active.ref, { status: 'USED', used_at: nowIso() });
+    });
+
+    res.json({ message: 'Password updated successfully! You can now sign in.' });
+  } catch (err) {
+    if (err.message === 'WRONG_CODE') return res.status(400).json({ error: 'Incorrect 6-digit reset code.' });
+    if (err.message === 'EXPIRED') return res.status(400).json({ error: 'Reset code expired. Request a new one.' });
+    if (err.message === 'TOO_MANY_ATTEMPTS') return res.status(429).json({ error: 'Too many wrong attempts. Request a new code.' });
+    if (err.message === 'NO_ACTIVE_CODE') return res.status(400).json({ error: 'No active reset code found for this email.' });
+    res.status(500).json({ error: 'Could not reset password.' });
+  }
 });
 
 // ==================== USER ROUTES ====================
@@ -466,7 +560,6 @@ app.get('/api/withdrawals', requireUser, async (req, res) => {
   res.json({ withdrawals: sortByNewest(snap.docs.map((d) => ({ id: d.id, ...d.data() }))) });
 });
 
-// Daily Tasks = 5% of approved deposits per 24h across 5 tasks (hidden for 24h after claim)
 app.get('/api/tasks', requireUser, async (req, res) => {
   const [depSnap, tasksSnap, claimsSnap] = await Promise.all([
     db.collection('deposits').where('user_id', '==', req.user.id).get(),
@@ -492,17 +585,13 @@ app.get('/api/tasks', requireUser, async (req, res) => {
 
   const dailyTotalReward = Number((totalDeposited * DAILY_PERCENT).toFixed(2));
   const perTaskReward = Number((dailyTotalReward / TASK_COUNT).toFixed(2));
-
   const now = Date.now();
   const claimMap = {};
   claimsSnap.forEach((d) => {
     claimMap[d.data().task_id] = Number(d.data().last_claimed_ms || 0);
   });
 
-  const allTasks = tasksSnap.docs
-    .map((d) => ({ id: d.id, ...d.data() }))
-    .sort((a, b) => (a.order || 0) - (b.order || 0));
-
+  const allTasks = tasksSnap.docs.map((d) => ({ id: d.id, ...d.data() })).sort((a, b) => (a.order || 0) - (b.order || 0));
   const visibleTasks = [];
   let earliestUnlock = null;
 
@@ -512,12 +601,7 @@ app.get('/api/tasks', requireUser, async (req, res) => {
     if (lastClaimed && now < unlockAt) {
       if (!earliestUnlock || unlockAt < earliestUnlock) earliestUnlock = unlockAt;
     } else {
-      visibleTasks.push({
-        id: t.id,
-        title: t.title,
-        description: t.description,
-        reward: perTaskReward
-      });
+      visibleTasks.push({ id: t.id, title: t.title, description: t.description, reward: perTaskReward });
     }
   }
 
@@ -569,13 +653,7 @@ app.post('/api/tasks/:id/claim', requireUser, async (req, res) => {
       const bal = Number(userSnap.data()?.balance || 0);
       const iso = nowIso();
 
-      tx.set(claimRef, {
-        user_id: req.user.id,
-        task_id: taskId,
-        last_claimed_ms: now,
-        reward: perTaskReward,
-        created_at: iso
-      });
+      tx.set(claimRef, { user_id: req.user.id, task_id: taskId, last_claimed_ms: now, reward: perTaskReward, created_at: iso });
       tx.update(userRef, { balance: Number((bal + perTaskReward).toFixed(2)) });
       const txRef = db.collection('transactions').doc();
       tx.set(txRef, {
@@ -635,7 +713,7 @@ app.post('/api/admin/login', async (req, res) => {
 app.post('/api/admin/verify-code', (req, res) => {
   if (!req.session.adminCandidateId) return res.status(401).json({ error: 'Complete step 1 login first.' });
   const code = String(req.body.code || '').trim();
-  if (!/^\d{6}$/.test(code) || !safePinCompare(code, ADMIN_6DIGIT_CODE)) {
+  if (!/^\d{6}$/.test(code) || !safeCompare(code, ADMIN_6DIGIT_CODE)) {
     return res.status(403).json({ error: 'Incorrect 6-digit verification code.' });
   }
   req.session.adminVerified = true;
@@ -649,15 +727,27 @@ app.post('/api/admin/logout', (req, res) => {
 });
 
 app.get('/api/admin/dashboard', requireAdmin, async (req, res) => {
-  const [usersSnap, depSnap, wdSnap, setSnap] = await Promise.all([
+  const [usersSnap, depSnap, wdSnap, resetSnap, setSnap] = await Promise.all([
     db.collection('users').where('is_admin', '==', false).get(),
     db.collection('deposits').orderBy('created_at_ms', 'desc').limit(100).get(),
     db.collection('withdrawals').orderBy('created_at_ms', 'desc').limit(100).get(),
+    db.collection('password_resets').orderBy('created_at_ms', 'desc').limit(50).get(),
     db.collection('settings').doc('main').get()
   ]);
 
   const deposits = depSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
   const withdrawals = wdSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+  const passwordResets = resetSnap.docs.map((d) => {
+    const data = d.data();
+    return {
+      id: d.id,
+      user_name: data.user_name,
+      email: data.email,
+      phone: data.phone,
+      status: data.status,
+      created_at: data.created_at
+    };
+  });
 
   res.json({
     counts: {
@@ -667,8 +757,54 @@ app.get('/api/admin/dashboard', requireAdmin, async (req, res) => {
     },
     deposits,
     withdrawals,
+    passwordResets,
     payment_numbers: setSnap.data() || { admin_whatsapp: '', bkash_number: '', nagad_number: '' }
   });
+});
+
+app.post('/api/admin/password-resets/:id/generate-code', requireAdmin, async (req, res) => {
+  const resetId = String(req.params.id);
+  const code = crypto.randomInt(100000, 1000000).toString();
+  const expiresAt = Date.now() + RESET_CODE_TTL_MS;
+
+  try {
+    let targetPhone = '';
+    let targetEmail = '';
+    await db.runTransaction(async (tx) => {
+      const ref = db.collection('password_resets').doc(resetId);
+      const snap = await tx.get(ref);
+      if (!snap.exists) throw new Error('NOT_FOUND');
+      const d = snap.data();
+      if (d.status === 'USED') throw new Error('ALREADY_USED');
+
+      targetPhone = d.phone;
+      targetEmail = d.email;
+      tx.update(ref, {
+        status: 'CODE_SENT',
+        code_hash: sha256(code),
+        attempts: 0,
+        expires_at_ms: expiresAt,
+        issued_by: req.admin.id
+      });
+    });
+
+    const waDigits = formatBdWhatsapp(targetPhone);
+    const waText = encodeURIComponent(`Your My Income password reset code is: ${code}\nEmail: ${targetEmail}\nValid for 15 minutes.`);
+    res.json({
+      code,
+      whatsappUrl: `https://wa.me/${waDigits}?text=${waText}`,
+      message: `Reset code generated: ${code}`
+    });
+  } catch (err) {
+    if (err.message === 'NOT_FOUND') return res.status(404).json({ error: 'Reset request not found.' });
+    res.status(409).json({ error: 'Reset request already used.' });
+  }
+});
+
+app.post('/api/admin/password-resets/:id/reject', requireAdmin, async (req, res) => {
+  const resetId = String(req.params.id);
+  await db.collection('password_resets').doc(resetId).update({ status: 'REJECTED' }).catch(() => {});
+  res.json({ message: 'Reset request rejected.' });
 });
 
 app.post('/api/admin/deposits/:id/assign-number', requireAdmin, async (req, res) => {
