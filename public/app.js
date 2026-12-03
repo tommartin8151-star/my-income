@@ -2,6 +2,8 @@ let currentUser = null;
 let currentView = 'auth';
 let deferredInstallPrompt = null;
 let adminDataCache = null;
+const watchedTaskIds = new Set();
+const activeWatchTimers = {};
 
 const ALL_VIEWS = [
   'auth',
@@ -48,6 +50,30 @@ function escapeHtml(str) {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;');
+}
+
+function safeHttpUrl(url) {
+  const s = String(url || '').trim();
+  return /^https?:\/\/.+/i.test(s) ? s : '';
+}
+
+function getYouTubeEmbedUrl(url) {
+  const clean = safeHttpUrl(url);
+  if (!clean) return '';
+  try {
+    const u = new URL(clean);
+    let vid = '';
+    if (u.hostname.includes('youtu.be')) {
+      vid = u.pathname.replace('/', '').split('/')[0];
+    } else if (u.hostname.includes('youtube.com')) {
+      if (u.pathname.startsWith('/shorts/')) vid = u.pathname.split('/shorts/')[1].split('/')[0];
+      else if (u.pathname.startsWith('/embed/')) vid = u.pathname.split('/embed/')[1].split('/')[0];
+      else vid = u.searchParams.get('v') || '';
+    }
+    return /^[a-zA-Z0-9_-]{6,20}$/.test(vid) ? `https://www.youtube.com/embed/${vid}?rel=0` : '';
+  } catch {
+    return '';
+  }
 }
 
 function formatMoney(val) {
@@ -324,7 +350,7 @@ async function loadDashboard() {
   const { transactions } = await api('/api/transactions');
   const list = document.getElementById('dash-recent-list');
   if (!transactions.length) {
-    list.innerHTML = '<p class="text-slate-400 text-sm">No transactions yet. Deposit 1,000+ BDT to unlock daily 5% tasks!</p>';
+    list.innerHTML = '<p class="text-slate-400 text-sm">No transactions yet. Deposit 1,000+ BDT to unlock daily 5% video tasks!</p>';
     return;
   }
   list.innerHTML = transactions
@@ -455,7 +481,7 @@ async function loadDepositPage() {
     .join('');
 }
 
-// ==================== WITHDRAW, 5% TASKS, REFERRALS, HISTORY ====================
+// ==================== WITHDRAW, VIDEO TASKS, REFERRALS, HISTORY ====================
 
 async function loadWithdrawPage() {
   await refreshUserSummary();
@@ -510,9 +536,18 @@ async function loadTasks() {
   if (!data.unlocked) {
     banner.innerHTML = `
       <div class="bg-amber-50 border border-amber-200 rounded-2xl p-5 space-y-3">
-        <p class="font-bold text-amber-900">🔒 Daily Tasks Locked</p>
-        <p class="text-sm text-amber-800">Deposit at least <strong>1,000 BDT</strong> (approved by Admin) to unlock daily tasks worth <strong>5% of your deposit every 24 hours</strong>.</p>
+        <p class="font-bold text-amber-900">🔒 Daily Video Tasks Locked</p>
+        <p class="text-sm text-amber-800">Deposit at least <strong>1,000 BDT</strong> (approved by Admin) to unlock daily video tasks worth <strong>5% of your deposit every 24 hours</strong>.</p>
         <button onclick="navigateTo('deposit')" class="px-5 py-2.5 rounded-xl bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700">Deposit Now</button>
+      </div>`;
+    list.innerHTML = '';
+    return;
+  }
+
+  if (!data.totalActiveTasks) {
+    banner.innerHTML = `
+      <div class="bg-sky-50 border border-sky-200 rounded-2xl p-5 text-sm text-sky-900">
+        🎬 <strong>Video tasks are being updated by Admin.</strong> Please check back shortly!
       </div>`;
     list.innerHTML = '';
     return;
@@ -520,40 +555,101 @@ async function loadTasks() {
 
   banner.innerHTML = `
     <div class="bg-emerald-50 border border-emerald-200 rounded-2xl p-4 text-xs sm:text-sm text-emerald-900">
-      <strong>Active 5% Plan:</strong> Approved Deposit: <strong>${formatMoney(data.totalDeposited)}</strong> • Daily Total: <strong>${formatMoney(data.dailyTotalReward)}</strong> (${formatMoney(data.perTaskReward)} per task)
-      ${data.remainingMs > 0 ? `<br><span class="text-xs text-emerald-700">Completed tasks stay hidden for 24 hours (Next unlock in ${formatRemaining(data.remainingMs)}).</span>` : ''}
+      <strong>Active 5% Video Plan:</strong> Approved Deposit: <strong>${formatMoney(data.totalDeposited)}</strong> • Daily Total: <strong>${formatMoney(data.dailyTotalReward)}</strong> (${formatMoney(data.perTaskReward)} per video)
+      ${data.remainingMs > 0 ? `<br><span class="text-xs text-emerald-700">Watched videos stay hidden for 24 hours (Next unlock in ${formatRemaining(data.remainingMs)}).</span>` : ''}
     </div>`;
 
   if (!data.tasks.length) {
     list.innerHTML = `
       <div class="sm:col-span-2 bg-white p-6 rounded-2xl border border-slate-200 text-center space-y-2">
         <p class="text-2xl">⏳</p>
-        <p class="font-bold text-base">All tasks completed for now!</p>
-        <p class="text-sm text-slate-500">Tasks cannot be viewed again until 24 hours pass. Next tasks unlock in <strong>${formatRemaining(data.remainingMs)}</strong>.</p>
+        <p class="font-bold text-base">All video tasks completed for now!</p>
+        <p class="text-sm text-slate-500">Videos cannot be viewed again until 24 hours pass. Next videos unlock in <strong>${formatRemaining(data.remainingMs)}</strong>.</p>
       </div>`;
     return;
   }
 
   list.innerHTML = data.tasks
-    .map(
-      (t) => `
+    .map((t) => {
+      const id = escapeHtml(t.id);
+      const rawUrl = safeHttpUrl(t.video_url);
+      const embedUrl = getYouTubeEmbedUrl(rawUrl);
+      const alreadyWatched = watchedTaskIds.has(t.id);
+
+      return `
       <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex flex-col justify-between gap-4">
-        <div>
+        <div class="space-y-3">
           <div class="flex items-center justify-between gap-2">
-            <h3 class="font-bold text-base">${escapeHtml(t.title)}</h3>
+            <h3 class="font-bold text-base">🎬 ${escapeHtml(t.title)}</h3>
             <span class="text-xs font-bold px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-800">+${formatMoney(t.reward)}</span>
           </div>
-          <p class="text-sm text-slate-500 mt-1.5">${escapeHtml(t.description)}</p>
+          <p class="text-sm text-slate-500">${escapeHtml(t.description)}</p>
+          ${
+            embedUrl
+              ? `<div class="aspect-video w-full rounded-xl overflow-hidden bg-slate-900">
+                  <iframe id="yt-frame-${id}" src="${escapeHtml(embedUrl)}" class="w-full h-full" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe>
+                </div>`
+              : ''
+          }
+          ${
+            rawUrl
+              ? `<a href="${escapeHtml(rawUrl)}" target="_blank" rel="noopener noreferrer" class="inline-block text-xs font-semibold text-indigo-600 hover:underline">Open Video Link ↗</a>`
+              : ''
+          }
         </div>
-        <button onclick="claimTask('${escapeHtml(t.id)}')" class="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold transition">Claim Reward</button>
-      </div>`
-    )
+        <div id="task-action-wrap-${id}">
+          ${
+            alreadyWatched
+              ? `<button onclick="claimTask('${id}')" class="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold transition">✓ Claim +${formatMoney(t.reward)}</button>`
+              : `<button id="watch-btn-${id}" onclick="startVideoWatch('${id}', '${escapeHtml(rawUrl)}', ${Boolean(embedUrl)}, ${Number(t.reward)})" class="w-full py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold transition">▶ Watch Video (15s) to Unlock Claim</button>`
+          }
+        </div>
+      </div>`;
+    })
     .join('');
+}
+
+function startVideoWatch(taskId, videoUrl, isEmbed, reward) {
+  if (activeWatchTimers[taskId]) return;
+
+  if (!isEmbed && videoUrl) {
+    window.open(videoUrl, '_blank', 'noopener,noreferrer');
+  } else {
+    const frame = document.getElementById(`yt-frame-${taskId}`);
+    if (frame && !frame.src.includes('autoplay=1')) {
+      frame.src = frame.src + (frame.src.includes('?') ? '&' : '?') + 'autoplay=1';
+    }
+  }
+
+  let sec = 15;
+  const btn = document.getElementById(`watch-btn-${taskId}`);
+  if (!btn) return;
+  btn.disabled = true;
+  btn.className = 'w-full py-2.5 rounded-xl bg-amber-500 text-white text-sm font-semibold cursor-wait';
+  btn.textContent = `⏳ Watching Video... ${sec}s`;
+
+  activeWatchTimers[taskId] = setInterval(() => {
+    sec -= 1;
+    if (sec <= 0) {
+      clearInterval(activeWatchTimers[taskId]);
+      delete activeWatchTimers[taskId];
+      watchedTaskIds.add(taskId);
+      const wrap = document.getElementById(`task-action-wrap-${taskId}`);
+      if (wrap) {
+        wrap.innerHTML = `<button onclick="claimTask('${escapeHtml(taskId)}')" class="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold transition">✓ Claim +${formatMoney(reward)}</button>`;
+      }
+      showToast('Video watched! Tap Claim to collect your reward.');
+    } else {
+      const currentBtn = document.getElementById(`watch-btn-${taskId}`);
+      if (currentBtn) currentBtn.textContent = `⏳ Watching Video... ${sec}s`;
+    }
+  }, 1000);
 }
 
 async function claimTask(id) {
   try {
     const res = await api(`/api/tasks/${id}/claim`, { method: 'POST' });
+    watchedTaskIds.delete(id);
     showToast(res.message);
     await loadTasks();
   } catch (err) {
@@ -896,7 +992,7 @@ function renderAdminTasks() {
   const tasks = adminDataCache.tasks || [];
   const el = document.getElementById('adm-tasks-list');
   if (!tasks.length) {
-    el.innerHTML = '<p class="text-sm text-slate-400">No tasks found.</p>';
+    el.innerHTML = '<p class="text-sm text-slate-400">No video tasks yet. Add one above!</p>';
     return;
   }
   el.innerHTML = tasks
@@ -905,9 +1001,11 @@ function renderAdminTasks() {
       return `
       <div class="p-3.5 rounded-xl border border-slate-200 bg-slate-50 space-y-2 text-xs">
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
-          <input type="text" id="edit-task-title-${id}" value="${escapeHtml(t.title)}" class="px-3 py-2 rounded-lg border border-slate-300 bg-white font-semibold" />
-          <input type="text" id="edit-task-desc-${id}" value="${escapeHtml(t.description)}" class="px-3 py-2 rounded-lg border border-slate-300 bg-white" />
+          <input type="text" id="edit-task-title-${id}" value="${escapeHtml(t.title)}" placeholder="Task Title" class="px-3 py-2 rounded-lg border border-slate-300 bg-white font-semibold" />
+          <input type="text" id="edit-task-desc-${id}" value="${escapeHtml(t.description)}" placeholder="Description" class="px-3 py-2 rounded-lg border border-slate-300 bg-white" />
         </div>
+        <input type="url" id="edit-task-video-${id}" value="${escapeHtml(t.video_url || '')}" placeholder="Paste YouTube / Video Link (https://...)" class="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white" />
+        ${!t.video_url ? '<p class="text-[11px] text-amber-700 font-semibold">⚠ Paste a video link above and tap Save to activate this task.</p>' : ''}
         <div class="flex flex-wrap gap-2">
           <button type="button" onclick="adminEditTask('${id}')" class="px-3 py-1.5 rounded-lg bg-slate-900 text-white font-semibold">Save</button>
           <button type="button" onclick="adminToggleTask('${id}')" class="px-3 py-1.5 rounded-lg font-semibold ${t.active ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}">${t.active ? 'Active' : 'Paused'}</button>
@@ -975,7 +1073,8 @@ async function handleAddTask(e) {
       method: 'POST',
       body: JSON.stringify({
         title: document.getElementById('adm-task-title').value,
-        description: document.getElementById('adm-task-desc').value
+        description: document.getElementById('adm-task-desc').value,
+        video_url: document.getElementById('adm-task-video').value
       })
     });
     showToast(res.message);
@@ -992,7 +1091,8 @@ async function adminEditTask(id) {
       method: 'PUT',
       body: JSON.stringify({
         title: document.getElementById(`edit-task-title-${id}`).value,
-        description: document.getElementById(`edit-task-desc-${id}`).value
+        description: document.getElementById(`edit-task-desc-${id}`).value,
+        video_url: document.getElementById(`edit-task-video-${id}`).value
       })
     });
     showToast(res.message);
