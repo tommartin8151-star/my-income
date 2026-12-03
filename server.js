@@ -85,6 +85,13 @@ function safeCompare(inputVal, expectedVal) {
   return crypto.timingSafeEqual(a, b);
 }
 
+function validateVideoUrl(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return { valid: true, url: '' };
+  if (/^https?:\/\/.+/i.test(s)) return { valid: true, url: s.slice(0, 500) };
+  return { valid: false, url: '' };
+}
+
 async function seedDatabase() {
   try {
     const adminQuery = await db.collection('users').where('is_admin', '==', true).limit(1).get();
@@ -122,28 +129,32 @@ async function seedDatabase() {
         notice_enabled: false,
         notice_title: 'Notice & Rules',
         notice_body: '',
-        tasks_v2_seeded: false
+        tasks_v3_video_seeded: false
       });
     }
 
+    // Replace old non-video tasks with 5 Video Task templates (activated when Admin adds video_url)
     const refreshedSet = await setRef.get();
-    if (!refreshedSet.data()?.tasks_v2_seeded) {
+    if (!refreshedSet.data()?.tasks_v3_video_seeded) {
       const oldTasks = await db.collection('tasks').get();
       const batch = db.batch();
-      oldTasks.forEach((doc) => batch.delete(doc.ref));
+      oldTasks.forEach((doc) => {
+        if (!doc.data().video_url) batch.delete(doc.ref);
+      });
 
-      const fiveTasks = [
-        { order: 1, title: 'Daily Task #1', description: 'Verify your daily active session & review wallet.' },
-        { order: 2, title: 'Daily Task #2', description: 'Check today account activity and status.' },
-        { order: 3, title: 'Daily Task #3', description: 'Explore deposit & withdrawal status updates.' },
-        { order: 4, title: 'Daily Task #4', description: 'Review referral program & invite options.' },
-        { order: 5, title: 'Daily Task #5', description: 'Complete daily platform check-in.' }
-      ];
-      for (const t of fiveTasks) {
-        const ref = db.collection('tasks').doc(`task_${t.order}`);
-        batch.set(ref, { id: ref.id, ...t, active: true, reward: 10, created_at_ms: Date.now() });
+      for (let i = 1; i <= 5; i++) {
+        const ref = db.collection('tasks').doc(`video_task_${i}`);
+        batch.set(ref, {
+          id: ref.id,
+          order: i,
+          title: `Watch Video #${i}`,
+          description: 'Watch this video for 15 seconds to earn your reward.',
+          video_url: '',
+          active: false,
+          created_at_ms: Date.now() + i
+        });
       }
-      batch.set(setRef, { tasks_v2_seeded: true }, { merge: true });
+      batch.set(setRef, { tasks_v3_video_seeded: true }, { merge: true });
       await batch.commit();
     }
   } catch (err) {
@@ -566,6 +577,7 @@ app.get('/api/withdrawals', requireUser, async (req, res) => {
   res.json({ withdrawals: sortByNewest(snap.docs.map((d) => ({ id: d.id, ...d.data() }))) });
 });
 
+// Video-Only Daily Tasks (active & must have video_url)
 app.get('/api/tasks', requireUser, async (req, res) => {
   const [depSnap, tasksSnap, claimsSnap] = await Promise.all([
     db.collection('deposits').where('user_id', '==', req.user.id).get(),
@@ -591,7 +603,7 @@ app.get('/api/tasks', requireUser, async (req, res) => {
 
   const activeTasks = tasksSnap.docs
     .map((d) => ({ id: d.id, ...d.data() }))
-    .filter((t) => t.active !== false)
+    .filter((t) => t.active !== false && Boolean(t.video_url))
     .sort((a, b) => (a.order || 999) - (b.order || 999) || (a.created_at_ms || 0) - (b.created_at_ms || 0));
 
   const dailyTotalReward = Number((totalDeposited * DAILY_PERCENT).toFixed(2));
@@ -612,7 +624,13 @@ app.get('/api/tasks', requireUser, async (req, res) => {
     if (lastClaimed && now < unlockAt) {
       if (!earliestUnlock || unlockAt < earliestUnlock) earliestUnlock = unlockAt;
     } else {
-      visibleTasks.push({ id: t.id, title: t.title, description: t.description, reward: perTaskReward });
+      visibleTasks.push({
+        id: t.id,
+        title: t.title,
+        description: t.description,
+        video_url: t.video_url,
+        reward: perTaskReward
+      });
     }
   }
 
@@ -649,7 +667,9 @@ app.post('/api/tasks/:id/claim', requireUser, async (req, res) => {
         tx.get(allTasksQuery)
       ]);
 
-      if (!taskSnap.exists || taskSnap.data().active === false) throw new Error('NOT_FOUND');
+      if (!taskSnap.exists || taskSnap.data().active === false || !taskSnap.data().video_url) {
+        throw new Error('NOT_FOUND');
+      }
 
       let totalDeposited = 0;
       depSnap.forEach((d) => {
@@ -657,7 +677,7 @@ app.post('/api/tasks/:id/claim', requireUser, async (req, res) => {
       });
       if (totalDeposited < MIN_DEPOSIT) throw new Error('DEPOSIT_REQUIRED');
 
-      const activeCount = allTasksSnap.docs.filter((d) => d.data().active !== false).length || 1;
+      const activeCount = allTasksSnap.docs.filter((d) => d.data().active !== false && Boolean(d.data().video_url)).length || 1;
       const now = Date.now();
       if (claimSnap.exists && now - Number(claimSnap.data().last_claimed_ms || 0) < TASK_COOLDOWN_MS) {
         throw new Error('COOLDOWN_ACTIVE');
@@ -677,15 +697,15 @@ app.post('/api/tasks/:id/claim', requireUser, async (req, res) => {
         type: 'TASK_REWARD',
         amount: perTaskReward,
         status: 'COMPLETED',
-        description: `Daily task reward (5% plan): ${title}`,
+        description: `Video task reward (5% plan): ${title}`,
         created_at: iso,
         created_at_ms: now
       });
     });
 
-    res.json({ message: `+${perTaskReward} BDT added! Task hidden for 24 hours.` });
+    res.json({ message: `+${perTaskReward} BDT added! Video task hidden for 24 hours.` });
   } catch (err) {
-    if (err.message === 'NOT_FOUND') return res.status(404).json({ error: 'Task not found or paused.' });
+    if (err.message === 'NOT_FOUND') return res.status(404).json({ error: 'Video task not found or paused.' });
     if (err.message === 'DEPOSIT_REQUIRED') return res.status(403).json({ error: `Approved deposit of at least ${MIN_DEPOSIT} BDT is required.` });
     if (err.message === 'COOLDOWN_ACTIVE') return res.status(409).json({ error: 'You can claim this task again after 24 hours.' });
     res.status(500).json({ error: 'Failed to claim task reward.' });
@@ -760,7 +780,6 @@ app.get('/api/admin/dashboard', requireAdmin, async (req, res) => {
     }
   });
 
-  // Never send password_hash!
   const users = sortByNewest(
     usersSnap.docs.map((doc) => {
       const u = doc.data();
@@ -784,7 +803,7 @@ app.get('/api/admin/dashboard', requireAdmin, async (req, res) => {
     return { id: d.id, user_name: data.user_name, email: data.email, phone: data.phone, status: data.status, created_at: data.created_at };
   });
   const tasks = tasksSnap.docs
-    .map((d) => ({ id: d.id, ...d.data(), active: d.data().active !== false }))
+    .map((d) => ({ id: d.id, ...d.data(), video_url: d.data().video_url || '', active: d.data().active !== false }))
     .sort((a, b) => (a.order || 999) - (b.order || 999) || (a.created_at_ms || 0) - (b.created_at_ms || 0));
 
   const transactions = txSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
@@ -816,7 +835,6 @@ app.get('/api/admin/dashboard', requireAdmin, async (req, res) => {
   });
 });
 
-// Admin Notice & Rules
 app.put('/api/admin/notice', requireAdmin, async (req, res) => {
   const { enabled, title, body } = req.body;
   await db.collection('settings').doc('main').set({
@@ -827,27 +845,31 @@ app.put('/api/admin/notice', requireAdmin, async (req, res) => {
   res.json({ message: 'Notice / Rules updated successfully.' });
 });
 
-// Admin Task Management
 app.post('/api/admin/tasks', requireAdmin, async (req, res) => {
   const title = String(req.body.title || '').trim();
   const description = String(req.body.description || '').trim();
-  if (!title || !description) return res.status(400).json({ error: 'Task title and description are required.' });
+  const v = validateVideoUrl(req.body.video_url);
+  if (!title || !description || !v.url) {
+    return res.status(400).json({ error: 'Title, description, and a valid https:// video link are required.' });
+  }
 
   const ref = db.collection('tasks').doc();
-  await ref.set({ id: ref.id, title, description, active: true, reward: 10, order: 99, created_at_ms: Date.now() });
-  res.status(201).json({ message: 'New task added!' });
+  await ref.set({ id: ref.id, title, description, video_url: v.url, active: true, order: 99, created_at_ms: Date.now() });
+  res.status(201).json({ message: 'Video task added!' });
 });
 
 app.put('/api/admin/tasks/:id', requireAdmin, async (req, res) => {
   const taskId = String(req.params.id);
   const title = String(req.body.title || '').trim();
   const description = String(req.body.description || '').trim();
+  const v = validateVideoUrl(req.body.video_url);
   if (!title || !description) return res.status(400).json({ error: 'Title and description are required.' });
+  if (!v.valid) return res.status(400).json({ error: 'Video link must start with https:// or http://' });
 
   const ref = db.collection('tasks').doc(taskId);
   if (!(await ref.get()).exists) return res.status(404).json({ error: 'Task not found.' });
-  await ref.update({ title, description });
-  res.json({ message: 'Task updated!' });
+  await ref.update({ title, description, video_url: v.url, active: Boolean(v.url) });
+  res.json({ message: v.url ? 'Video task saved & activated!' : 'Task saved (add a video link to activate).' });
 });
 
 app.patch('/api/admin/tasks/:id/toggle', requireAdmin, async (req, res) => {
@@ -856,14 +878,15 @@ app.patch('/api/admin/tasks/:id/toggle', requireAdmin, async (req, res) => {
   const snap = await ref.get();
   if (!snap.exists) return res.status(404).json({ error: 'Task not found.' });
   const nextActive = snap.data().active === false;
+  if (nextActive && !snap.data().video_url) {
+    return res.status(400).json({ error: 'Paste a video link and tap Save first.' });
+  }
   await ref.update({ active: nextActive });
   res.json({ message: `Task ${nextActive ? 'activated' : 'paused'}.` });
 });
 
 app.delete('/api/admin/tasks/:id', requireAdmin, async (req, res) => {
   const taskId = String(req.params.id);
-  const all = await db.collection('tasks').get();
-  if (all.size <= 1) return res.status(400).json({ error: 'At least 1 task must remain.' });
   await db.collection('tasks').doc(taskId).delete();
   res.json({ message: 'Task deleted.' });
 });
