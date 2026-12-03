@@ -284,4 +284,246 @@
       </section>
 
       <!-- 5. WITHDRAW PAGE -->
-      <section id=
+      <!-- 5. WITHDRAW PAGE -->
+      <section id="view-withdraw" class="hidden space-y-6">
+        <div>
+          <h2 class="text-2xl font-bold">Withdraw Funds</h2>
+          <p class="text-sm text-slate-500">Minimum withdrawal is 300 BDT ৳</p>
+        </div>
+        <form onsubmit="handleWithdraw(event)" class="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm space-y-4">
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">Method</label>
+              <select id="wd-method" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm">
+                <option value="bKash">bKash</option>
+                <option value="Nagad">Nagad</option>
+              </select>
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">Receiver Number</label>
+              <input type="text" id="wd-account" required placeholder="017XXXXXXXX" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm" />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">Amount (Min 300 BDT ৳)</label>
+              <input type="number" id="wd-amount" min="300" max="50000" required placeholder="300" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm" />
+            </div>
+          </div>
+          <button type="submit" class="w-full sm:w-auto px-6 py-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-semibold text-sm transition">Submit Withdrawal Request</button>
+        </form>
+        <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
+          <h3 class="font-bold text-base mb-3">Your Withdrawal Requests</h3>
+          <div id="user-withdrawals-list" class="space-y-2.5"></div>
+        </div>
+      </section>
+
+      <!-- 6. DAILY TASKS -->
+      <section id="view-tasks" class="hidden space-y-6">
+        <div>
+          <h2 class="text-2xl font-bold">Daily Tasks</h2>
+          <p class="text-sm text-slate-500">Earn 5% of your approved deposit every 24 hours</p>
+        </div>
+        <div id="tasks-status-banner"></div>
+        <div id="tasks-list" class="grid grid-cols-1 sm:grid-cols-2 gap-4"></div>
+      </section>
+
+      <!-- 7. REFERRAL SYSTEM -->
+      <section id="view-referrals" class="hidden space-y-6">
+        <div><h2 class="text-2xl font-bold">Referral System</h2><p class="text-sm text-slate-500">Share your referral code and earn 50 BDT ৳ per friend</p></div>
+        <div class="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm space-y-4">
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 rounded-xl bg-emerald-50 border border-emerald-200">
+            <div>
+              <p class="text-xs font-semibold text-emerald-700 uppercase">Your Unique Referral Code</p>
+              <p id="ref-code-display" class="text-2xl font-extrabold text-emerald-900 tracking-wider mt-0.5">------</p>
+            </div>
+            <button onclick="copyText(document.getElementById('ref-code-display').textContent)" class="px-4 py-2.5 rounded-xl bg-emerald-600 text-white text-sm font-semibold hover:bg-emerald-700 transition">Copy Referral Code</button>
+          </div>
+          <div class="grid grid-cols-2 gap-4">
+            <div class="p-4 rounded-xl bg-slate-50 border border-slate-200"><p class="text-xs text-slate-500 font-semibold">Invited Friends</p><p id="ref-count" class="text-2xl font-bold mt-1">0</p></div>
+            <div class="p-4 rounded-xl bg-slate-50 border border-slate-200"><p class="text-xs text-slate-500 font-semibold">Total Bonus</p><p id="ref-bonus" class="text-2xl font-bold text-emerald-600 mt-1">0.00 BDT ৳</p></div>
+          </div>
+        </div>
+        <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
+          <h3 class="font-bold text-base mb-3">Invited Users</h3>
+          <div id="ref-users-list" class="space-y-2"></div>
+        </div>
+      </section>
+
+      <!-- 8. TRANSACTION HISTORY -->
+      <section id="view-history" class="hidden space-y-6">
+        <div><h2 class="text-2xl font-bold">Transaction History</h2><p class="text-sm text-slate-500">Complete ledger of your wallet activity</p></div>
+        <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden"><div id="history-list" class="divide-y divide-slate-100"></div></div>
+      </section>
+
+      <!-- 9. ADMIN DASHBOARD -->
+      <section id="view-admin" class="hidden space-y-6">
+        <div id="admin-auth-gate" class="max-w-md mx-auto bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+          <div class="bg-slate-900 p-6 text-white">
+            <h2 class="text-xl font-bold">Admin Security Portal</h2>
+            <p class="text-xs text-slate-300 mt-1">2-Step Authentication Required</p>
+          </div>
+          <form id="admin-login-form" onsubmit="handleAdminLogin(event)" class="p-6 space-y-4">
+            <div><label class="block text-xs font-semibold text-slate-700 mb-1">Admin Email</label><input type="email" id="admin-email" required placeholder="admin@myincome.com" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm" /></div>
+            <div><label class="block text-xs font-semibold text-slate-700 mb-1">Admin Password</label><input type="password" id="admin-password" required placeholder="••••••••" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm" /></div>
+            <button type="submit" class="w-full py-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-semibold text-sm">Continue to Step 2</button>
+          </form>
+          <form id="admin-pin-form" onsubmit="handleAdminPin(event)" class="hidden p-6 space-y-4">
+            <div class="text-xs bg-amber-50 text-amber-900 p-3 rounded-xl">Enter your server-side <strong>6-digit Admin Verification Code</strong>.</div>
+            <div><label class="block text-xs font-semibold text-slate-700 mb-1">6-Digit Verification Code</label><input type="text" id="admin-pin" required maxlength="6" pattern="\d{6}" inputmode="numeric" placeholder="••••••" class="w-full text-center tracking-[0.5em] text-lg font-bold px-3.5 py-3 rounded-xl border border-slate-300" /></div>
+            <button type="submit" class="w-full py-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-sm">Verify & Open Admin Dashboard</button>
+          </form>
+        </div>
+
+        <div id="admin-panel" class="hidden space-y-5">
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div><h2 class="text-2xl font-bold">Admin Dashboard</h2><p class="text-sm text-slate-500">Separate Deposit & Withdraw sections with Date & Time</p></div>
+            <div class="flex flex-wrap gap-2">
+              <button onclick="loadAdminDashboard()" class="px-3.5 py-2 rounded-xl bg-white border border-slate-300 text-xs font-semibold hover:bg-slate-50">Refresh</button>
+              <button onclick="goHomeFromAdmin()" class="px-3.5 py-2 rounded-xl bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700">🏠 Home</button>
+              <button onclick="logoutAdmin()" class="px-3.5 py-2 rounded-xl bg-rose-600 text-white text-xs font-semibold hover:bg-rose-700">Lock Admin</button>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-3 gap-3">
+            <button onclick="switchAdminTab('users')" class="bg-white p-4 rounded-2xl border border-slate-200 text-left hover:border-emerald-400 transition">
+              <p class="text-xs text-slate-500 font-semibold">Total Users</p>
+              <p id="adm-users-count" class="text-2xl font-extrabold mt-1">0</p>
+            </button>
+            <button onclick="switchAdminTab('deposits')" class="bg-white p-4 rounded-2xl border border-slate-200 text-left hover:border-amber-400 transition">
+              <p class="text-xs text-slate-500 font-semibold">Pending Deposits</p>
+              <p id="adm-dep-count" class="text-2xl font-extrabold text-amber-600 mt-1">0</p>
+            </button>
+            <button onclick="switchAdminTab('withdrawals')" class="bg-white p-4 rounded-2xl border border-slate-200 text-left hover:border-indigo-400 transition">
+              <p class="text-xs text-slate-500 font-semibold">Pending Withdraws</p>
+              <p id="adm-wd-count" class="text-2xl font-extrabold text-indigo-600 mt-1">0</p>
+            </button>
+          </div>
+
+          <div class="grid grid-cols-3 sm:grid-cols-6 gap-1.5 bg-white p-1.5 rounded-2xl border border-slate-200">
+            <button data-adm-tab="deposits" onclick="switchAdminTab('deposits')" class="adm-tab-btn py-2 px-2 rounded-xl text-xs font-bold bg-slate-900 text-white">Deposits</button>
+            <button data-adm-tab="withdrawals" onclick="switchAdminTab('withdrawals')" class="adm-tab-btn py-2 px-2 rounded-xl text-xs font-bold text-slate-600 hover:bg-slate-100">Withdraws</button>
+            <button data-adm-tab="users" onclick="switchAdminTab('users')" class="adm-tab-btn py-2 px-2 rounded-xl text-xs font-bold text-slate-600 hover:bg-slate-100">Users</button>
+            <button data-adm-tab="resets" onclick="switchAdminTab('resets')" class="adm-tab-btn py-2 px-2 rounded-xl text-xs font-bold text-slate-600 hover:bg-slate-100">Resets</button>
+            <button data-adm-tab="content" onclick="switchAdminTab('content')" class="adm-tab-btn py-2 px-2 rounded-xl text-xs font-bold text-slate-600 hover:bg-slate-100">Tasks/Notice</button>
+            <button data-adm-tab="history" onclick="switchAdminTab('history')" class="adm-tab-btn py-2 px-2 rounded-xl text-xs font-bold text-slate-600 hover:bg-slate-100">Numbers/Logs</button>
+          </div>
+
+          <div id="adm-tab-deposits" class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-4">
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <h3 class="font-bold text-base">Deposit Requests</h3>
+              <div class="flex flex-wrap gap-2">
+                <input type="date" id="adm-dep-date" onchange="renderAdminDeposits()" class="px-3 py-1.5 rounded-xl border border-slate-300 text-xs" />
+                <select id="adm-dep-status" onchange="renderAdminDeposits()" class="px-3 py-1.5 rounded-xl border border-slate-300 text-xs">
+                  <option value="ALL">All Status</option>
+                  <option value="WAITING_NUMBER">Waiting Number</option>
+                  <option value="NUMBER_SENT">Number Sent</option>
+                  <option value="PENDING">Pending Approval</option>
+                  <option value="APPROVED">Approved</option>
+                  <option value="REJECTED">Rejected</option>
+                </select>
+                <button type="button" onclick="clearDepFilter()" class="px-3 py-1.5 rounded-xl bg-slate-100 text-xs font-semibold">Reset</button>
+              </div>
+            </div>
+            <div id="adm-deposits-list" class="space-y-3"></div>
+          </div>
+
+          <div id="adm-tab-withdrawals" class="hidden bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-4">
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <h3 class="font-bold text-base">Withdrawal Requests</h3>
+              <div class="flex flex-wrap gap-2">
+                <input type="date" id="adm-wd-date" onchange="renderAdminWithdrawals()" class="px-3 py-1.5 rounded-xl border border-slate-300 text-xs" />
+                <select id="adm-wd-status" onchange="renderAdminWithdrawals()" class="px-3 py-1.5 rounded-xl border border-slate-300 text-xs">
+                  <option value="ALL">All Status</option>
+                  <option value="PENDING">Pending</option>
+                  <option value="APPROVED">Approved</option>
+                  <option value="REJECTED">Rejected</option>
+                </select>
+                <button type="button" onclick="clearWdFilter()" class="px-3 py-1.5 rounded-xl bg-slate-100 text-xs font-semibold">Reset</button>
+              </div>
+            </div>
+            <div id="adm-withdrawals-list" class="space-y-3"></div>
+          </div>
+
+          <div id="adm-tab-users" class="hidden bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-4">
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <h3 class="font-bold text-base">All Registered Users</h3>
+              <input type="text" id="adm-user-search" oninput="renderAdminUsers()" placeholder="Search name, phone or email..." class="px-3.5 py-2 rounded-xl border border-slate-300 text-xs w-full sm:w-64" />
+            </div>
+            <div id="adm-users-list" class="space-y-2.5"></div>
+          </div>
+
+          <div id="adm-tab-resets" class="hidden bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-3">
+            <h3 class="font-bold text-base">Password Reset Requests</h3>
+            <div id="adm-resets-list" class="space-y-3"></div>
+          </div>
+
+          <div id="adm-tab-content" class="hidden space-y-5">
+            <form onsubmit="handleUpdateNotice(event)" class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-4">
+              <div class="flex items-center justify-between">
+                <h3 class="font-bold text-base">Site Notice & Rules</h3>
+                <label class="flex items-center gap-2 text-xs font-semibold text-slate-700">
+                  <input type="checkbox" id="adm-notice-enabled" class="rounded" /> Show on User Dashboard
+                </label>
+              </div>
+              <input type="text" id="adm-notice-title" placeholder="Notice Title (e.g. Important Rules)" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm" />
+              <textarea id="adm-notice-body" rows="3" placeholder="Write notice or rules for your users..." class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm"></textarea>
+              <button type="submit" class="px-5 py-2.5 rounded-xl bg-slate-900 text-white text-sm font-semibold hover:bg-slate-800">Save Notice</button>
+            </form>
+
+            <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-4">
+              <h3 class="font-bold text-base">Manage Daily Tasks (5% / 24h divided among active tasks)</h3>
+              <form onsubmit="handleAddTask(event)" class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <input type="text" id="adm-task-title" required placeholder="New Task Title" class="px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm" />
+                <input type="text" id="adm-task-desc" required placeholder="Task Description" class="px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm" />
+                <button type="submit" class="px-4 py-2.5 rounded-xl bg-emerald-600 text-white text-sm font-semibold hover:bg-emerald-700">+ Add Task</button>
+              </form>
+              <div id="adm-tasks-list" class="space-y-3"></div>
+            </div>
+          </div>
+
+          <div id="adm-tab-history" class="hidden space-y-5">
+            <form onsubmit="handleUpdateNumbers(event)" class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-4">
+              <h3 class="font-bold text-base">Manage WhatsApp, bKash & Nagad Numbers</h3>
+              <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div><label class="block text-xs font-semibold text-slate-700 mb-1">Admin WhatsApp Number</label><input type="text" id="adm-whatsapp" required placeholder="017XXXXXXXX" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm" /></div>
+                <div><label class="block text-xs font-semibold text-slate-700 mb-1">bKash Number</label><input type="text" id="adm-bkash" required class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm" /></div>
+                <div><label class="block text-xs font-semibold text-slate-700 mb-1">Nagad Number</label><input type="text" id="adm-nagad" required class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm" /></div>
+              </div>
+              <button type="submit" class="px-5 py-2.5 rounded-xl bg-slate-900 text-white text-sm font-semibold hover:bg-slate-800">Save Numbers</button>
+            </form>
+
+            <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-4">
+              <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <h3 class="font-bold text-base">All Platform Transactions</h3>
+                <input type="text" id="adm-tx-search" oninput="renderAdminTransactions()" placeholder="Search TrxID or description..." class="px-3.5 py-2 rounded-xl border border-slate-300 text-xs w-full sm:w-64" />
+              </div>
+              <div id="adm-tx-list" class="space-y-2.5 max-h-96 overflow-y-auto"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <nav id="mobile-nav" class="hidden md:hidden fixed bottom-0 left-0 right-0 z-30 bg-white border-t border-slate-200 safe-bottom">
+    <div class="grid grid-cols-5 h-16">
+      <button data-nav="dashboard" onclick="navigateTo('dashboard')" class="m-nav-btn flex flex-col items-center justify-center text-[11px] font-medium text-slate-500"><span class="text-lg">🏠</span>Home</button>
+      <button data-nav="deposit" onclick="navigateTo('deposit')" class="m-nav-btn flex flex-col items-center justify-center text-[11px] font-medium text-slate-500"><span class="text-lg">⬇️</span>Deposit</button>
+      <button data-nav="tasks" onclick="navigateTo('tasks')" class="m-nav-btn flex flex-col items-center justify-center text-[11px] font-medium text-slate-500"><span class="text-lg">✅</span>Tasks</button>
+      <button data-nav="withdraw" onclick="navigateTo('withdraw')" class="m-nav-btn flex flex-col items-center justify-center text-[11px] font-medium text-slate-500"><span class="text-lg">⬆️</span>Withdraw</button>
+      <button onclick="toggleMobileMore()" class="flex flex-col items-center justify-center text-[11px] font-medium text-slate-500"><span class="text-lg">☰</span>More</button>
+    </div>
+  </nav>
+
+  <div id="mobile-more-modal" onclick="toggleMobileMore(false)" class="hidden fixed inset-0 z-40 bg-black/40 md:hidden items-end">
+    <div onclick="event.stopPropagation()" class="w-full bg-white rounded-t-2xl p-5 space-y-2">
+      <div class="w-10 h-1 bg-slate-300 rounded-full mx-auto mb-3"></div>
+      <button onclick="navigateTo('wallet'); toggleMobileMore(false)" class="w-full text-left px-4 py-3 rounded-xl hover:bg-slate-100 font-medium text-sm">💳 Wallet Balance</button>
+      <button onclick="navigateTo('referrals'); toggleMobileMore(false)" class="w-full text-left px-4 py-3 rounded-xl hover:bg-slate-100 font-medium text-sm">🤝 Referral System</button>
+      <button onclick="navigateTo('history'); toggleMobileMore(false)" class="w-full text-left px-4 py-3 rounded-xl hover:bg-slate-100 font-medium text-sm">📜 Transaction History</button>
+      <button onclick="triggerInstallApp(); toggleMobileMore(false)" class="w-full text-left px-4 py-3 rounded-xl hover:bg-emerald-50 text-emerald-700 font-semibold text-sm">📲 Download / Install App</button>
+    </div>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>
