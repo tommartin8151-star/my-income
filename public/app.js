@@ -54,6 +54,21 @@ function formatMoney(val) {
   return `${Number(val || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} BDT ৳`;
 }
 
+function formatDateTime(str) {
+  if (!str) return '-';
+  const m = String(str).match(/^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})/);
+  if (!m) return escapeHtml(str);
+  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const yr = m[1];
+  const mo = months[Number(m[2]) - 1] || m[2];
+  const dy = m[3];
+  let hr = Number(m[4]);
+  const mn = m[5];
+  const ampm = hr >= 12 ? 'PM' : 'AM';
+  hr = hr % 12 || 12;
+  return `${dy} ${mo} ${yr}, ${String(hr).padStart(2, '0')}:${mn} ${ampm}`;
+}
+
 function formatRemaining(ms) {
   const totalMin = Math.max(1, Math.ceil(Number(ms || 0) / 60000));
   const hrs = Math.floor(totalMin / 60);
@@ -319,7 +334,7 @@ async function loadDashboard() {
       <div class="flex items-center justify-between py-2 border-b border-slate-100 last:border-0">
         <div>
           <p class="font-medium text-slate-800">${escapeHtml(t.description)}</p>
-          <p class="text-xs text-slate-400">${escapeHtml(t.created_at)}</p>
+          <p class="text-xs text-slate-400">${formatDateTime(t.created_at)}</p>
         </div>
         <div class="text-right shrink-0 ml-3">
           <p class="font-bold text-sm">${formatMoney(t.amount)}</p>
@@ -404,7 +419,7 @@ async function loadDepositPage() {
         <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
           <div>
             <p class="font-bold text-sm">Request #${code} • ${escapeHtml(d.method)} • ${formatMoney(d.amount)}</p>
-            <p class="text-xs text-slate-500">${escapeHtml(d.created_at)}</p>
+            <p class="text-xs text-slate-500">📅 ${formatDateTime(d.created_at)}</p>
           </div>
           ${statusBadge(d.status)}
         </div>
@@ -456,7 +471,7 @@ async function loadWithdrawPage() {
       <div class="flex flex-col sm:flex-row sm:items-center justify-between p-3 rounded-xl bg-slate-50 border border-slate-200 gap-2">
         <div>
           <p class="font-semibold text-sm">${escapeHtml(w.method)} • To: ${escapeHtml(w.account_number)}</p>
-          <p class="text-xs text-slate-500">${escapeHtml(w.created_at)}</p>
+          <p class="text-xs text-slate-500">📅 ${formatDateTime(w.created_at)}</p>
         </div>
         <div class="flex items-center gap-3">
           <span class="font-bold text-sm">${formatMoney(w.amount)}</span>
@@ -563,7 +578,7 @@ async function loadReferrals() {
       (u) => `
       <div class="flex items-center justify-between py-2 border-b border-slate-100 last:border-0 text-sm">
         <span class="font-medium">${escapeHtml(u.name)}</span>
-        <span class="text-xs text-slate-400">${escapeHtml(u.created_at)}</span>
+        <span class="text-xs text-slate-400">${formatDateTime(u.created_at)}</span>
       </div>`
     )
     .join('');
@@ -583,7 +598,7 @@ async function loadHistory() {
       <div class="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
         <div>
           <p class="font-semibold text-sm text-slate-900">${escapeHtml(t.description)}</p>
-          <p class="text-xs text-slate-400">${escapeHtml(t.type)} • ${escapeHtml(t.created_at)}</p>
+          <p class="text-xs text-slate-400">${escapeHtml(t.type)} • ${formatDateTime(t.created_at)}</p>
         </div>
         <div class="flex items-center gap-3">
           <span class="font-bold text-sm">${formatMoney(t.amount)}</span>
@@ -602,15 +617,27 @@ function goHomeFromAdmin() {
 }
 
 function switchAdminTab(tab) {
-  ['requests', 'users', 'content', 'history'].forEach((t) => {
+  ['deposits', 'withdrawals', 'users', 'resets', 'content', 'history'].forEach((t) => {
     document.getElementById(`adm-tab-${t}`).classList.toggle('hidden', t !== tab);
   });
   document.querySelectorAll('.adm-tab-btn').forEach((btn) => {
     const active = btn.dataset.admTab === tab;
-    btn.className = `adm-tab-btn py-2 px-3 rounded-xl text-xs font-bold ${
+    btn.className = `adm-tab-btn py-2 px-2 rounded-xl text-xs font-bold ${
       active ? 'bg-slate-900 text-white' : 'text-slate-600 hover:bg-slate-100'
     }`;
   });
+}
+
+function clearDepFilter() {
+  document.getElementById('adm-dep-date').value = '';
+  document.getElementById('adm-dep-status').value = 'ALL';
+  renderAdminDeposits();
+}
+
+function clearWdFilter() {
+  document.getElementById('adm-wd-date').value = '';
+  document.getElementById('adm-wd-status').value = 'ALL';
+  renderAdminWithdrawals();
 }
 
 async function checkAdminState() {
@@ -684,120 +711,151 @@ async function loadAdminDashboard() {
   document.getElementById('adm-notice-title').value = data.notice?.title || '';
   document.getElementById('adm-notice-body').value = data.notice?.body || '';
 
-  // Deposits
-  const depList = document.getElementById('adm-deposits-list');
-  if (!data.deposits.length) {
-    depList.innerHTML = '<p class="text-sm text-slate-400">No deposits found.</p>';
-  } else {
-    depList.innerHTML = data.deposits
-      .map((d) => {
-        const id = escapeHtml(d.id);
-        const code = escapeHtml(d.short_id || d.id);
-        const defaultNum = d.assigned_number || (d.method === 'bKash' ? data.payment_numbers.bkash_number : data.payment_numbers.nagad_number);
-        return `
-        <div class="p-4 rounded-xl border border-slate-200 bg-slate-50 space-y-2.5">
-          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-            <div>
-              <div class="flex items-center gap-2">
-                <span class="font-bold text-sm">#${code} • ${escapeHtml(d.user_name)}</span>
-                ${statusBadge(d.status)}
-              </div>
-              <p class="text-xs text-slate-600 mt-1">${escapeHtml(d.method)} • Amount: <strong>${formatMoney(d.amount)}</strong> • User Phone: ${escapeHtml(d.user_phone)}</p>
-              ${d.trx_id ? `<p class="text-xs text-slate-700 mt-0.5">Sender: <strong>${escapeHtml(d.sender_number)}</strong> • TrxID: <span class="font-mono font-bold">${escapeHtml(d.trx_id)}</span></p>` : ''}
-            </div>
-            ${
-              d.status === 'PENDING'
-                ? `<div class="flex gap-2 shrink-0">
-                    <button onclick="adminDepositAction('${id}', 'approve')" class="px-3.5 py-2 rounded-lg bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700">Approve</button>
-                    <button onclick="adminDepositAction('${id}', 'reject')" class="px-3.5 py-2 rounded-lg bg-rose-600 text-white text-xs font-semibold hover:bg-rose-700">Reject</button>
-                  </div>`
-                : ''
-            }
-          </div>
-          ${
-            d.status === 'WAITING_NUMBER' || d.status === 'NUMBER_SENT'
-              ? `<form onsubmit="adminAssignNumber(event, '${id}')" class="flex flex-col sm:flex-row gap-2">
-                  <input type="text" id="assign-num-${id}" value="${escapeHtml(defaultNum)}" required placeholder="Enter ${escapeHtml(d.method)} number" class="flex-1 px-3 py-2 rounded-lg border border-slate-300 text-xs bg-white" />
-                  <div class="flex gap-2">
-                    <button type="submit" class="px-3.5 py-2 rounded-lg bg-indigo-600 text-white text-xs font-semibold hover:bg-indigo-700">Send Number</button>
-                    <button type="button" onclick="adminDepositAction('${id}', 'reject')" class="px-3.5 py-2 rounded-lg bg-rose-600 text-white text-xs font-semibold hover:bg-rose-700">Reject</button>
-                  </div>
-                </form>`
-              : ''
-          }
-        </div>`;
-      })
-      .join('');
-  }
-
-  // Withdrawals
-  const wdList = document.getElementById('adm-withdrawals-list');
-  if (!data.withdrawals.length) {
-    wdList.innerHTML = '<p class="text-sm text-slate-400">No withdrawals found.</p>';
-  } else {
-    wdList.innerHTML = data.withdrawals
-      .map(
-        (w) => `
-        <div class="p-4 rounded-xl border border-slate-200 bg-slate-50 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div>
-            <div class="flex items-center gap-2">
-              <span class="font-bold text-sm">${escapeHtml(w.user_name)}</span>
-              ${statusBadge(w.status)}
-            </div>
-            <p class="text-xs text-slate-600 mt-1">${escapeHtml(w.method)} • Amount: <strong>${formatMoney(w.amount)}</strong> • Account: <span class="font-mono font-semibold">${escapeHtml(w.account_number)}</span></p>
-            <p class="text-xs text-slate-400">${escapeHtml(w.user_email)} • ${escapeHtml(w.created_at)}</p>
-          </div>
-          ${
-            w.status === 'PENDING'
-              ? `<div class="flex gap-2 shrink-0">
-                  <button onclick="adminWithdrawAction('${escapeHtml(w.id)}', 'approve')" class="px-3.5 py-2 rounded-lg bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700">Approve</button>
-                  <button onclick="adminWithdrawAction('${escapeHtml(w.id)}', 'reject')" class="px-3.5 py-2 rounded-lg bg-rose-600 text-white text-xs font-semibold hover:bg-rose-700">Reject & Refund</button>
-                </div>`
-              : ''
-          }
-        </div>`
-      )
-      .join('');
-  }
-
-  // Password Resets
-  const resetList = document.getElementById('adm-resets-list');
-  const resets = data.passwordResets || [];
-  if (!resets.length) {
-    resetList.innerHTML = '<p class="text-sm text-slate-400">No password reset requests.</p>';
-  } else {
-    resetList.innerHTML = resets
-      .map((r) => {
-        const id = escapeHtml(r.id);
-        return `
-        <div class="p-4 rounded-xl border border-slate-200 bg-slate-50 space-y-2">
-          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-            <div>
-              <div class="flex items-center gap-2">
-                <span class="font-bold text-sm">${escapeHtml(r.user_name)}</span>
-                ${statusBadge(r.status)}
-              </div>
-              <p class="text-xs text-slate-600 mt-1">Email: ${escapeHtml(r.email)} • Mobile: <strong>${escapeHtml(r.phone)}</strong></p>
-              <p class="text-xs text-slate-400">${escapeHtml(r.created_at)}</p>
-            </div>
-            ${
-              r.status === 'PENDING' || r.status === 'CODE_SENT'
-                ? `<div class="flex gap-2 shrink-0">
-                    <button onclick="adminGenerateResetCode('${id}')" class="px-3.5 py-2 rounded-lg bg-indigo-600 text-white text-xs font-semibold hover:bg-indigo-700">Generate 6-Digit Code</button>
-                    <button onclick="adminRejectReset('${id}')" class="px-3.5 py-2 rounded-lg bg-rose-600 text-white text-xs font-semibold hover:bg-rose-700">Reject</button>
-                  </div>`
-                : ''
-            }
-          </div>
-          <div id="reset-code-out-${id}"></div>
-        </div>`;
-      })
-      .join('');
-  }
-
+  renderAdminDeposits();
+  renderAdminWithdrawals();
+  renderAdminResets();
   renderAdminUsers();
   renderAdminTasks();
   renderAdminTransactions();
+}
+
+function renderAdminDeposits() {
+  if (!adminDataCache) return;
+  const dateVal = document.getElementById('adm-dep-date')?.value || '';
+  const statusVal = document.getElementById('adm-dep-status')?.value || 'ALL';
+
+  const items = (adminDataCache.deposits || []).filter((d) => {
+    const matchDate = !dateVal || String(d.created_at || '').slice(0, 10) === dateVal;
+    const matchStatus = statusVal === 'ALL' || d.status === statusVal;
+    return matchDate && matchStatus;
+  });
+
+  const depList = document.getElementById('adm-deposits-list');
+  if (!items.length) {
+    depList.innerHTML = '<p class="text-sm text-slate-400">No deposits found for this filter.</p>';
+    return;
+  }
+
+  depList.innerHTML = items
+    .map((d) => {
+      const id = escapeHtml(d.id);
+      const code = escapeHtml(d.short_id || d.id);
+      const defaultNum = d.assigned_number || (d.method === 'bKash' ? adminDataCache.payment_numbers.bkash_number : adminDataCache.payment_numbers.nagad_number);
+      return `
+      <div class="p-4 rounded-xl border border-slate-200 bg-slate-50 space-y-2.5">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div>
+            <div class="flex items-center gap-2">
+              <span class="font-bold text-sm">#${code} • ${escapeHtml(d.user_name)}</span>
+              ${statusBadge(d.status)}
+            </div>
+            <p class="text-xs text-slate-600 mt-1">${escapeHtml(d.method)} • Amount: <strong>${formatMoney(d.amount)}</strong> • Phone: ${escapeHtml(d.user_phone)}</p>
+            <p class="text-xs text-slate-500 mt-0.5">📅 Date: <strong>${formatDateTime(d.created_at)}</strong>${d.reviewed_at ? ` • Reviewed: ${formatDateTime(d.reviewed_at)}` : ''}</p>
+            ${d.trx_id ? `<p class="text-xs text-slate-700 mt-0.5">Sender: <strong>${escapeHtml(d.sender_number)}</strong> • TrxID: <span class="font-mono font-bold">${escapeHtml(d.trx_id)}</span></p>` : ''}
+          </div>
+          ${
+            d.status === 'PENDING'
+              ? `<div class="flex gap-2 shrink-0">
+                  <button onclick="adminDepositAction('${id}', 'approve')" class="px-3.5 py-2 rounded-lg bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700">Approve</button>
+                  <button onclick="adminDepositAction('${id}', 'reject')" class="px-3.5 py-2 rounded-lg bg-rose-600 text-white text-xs font-semibold hover:bg-rose-700">Reject</button>
+                </div>`
+              : ''
+          }
+        </div>
+        ${
+          d.status === 'WAITING_NUMBER' || d.status === 'NUMBER_SENT'
+            ? `<form onsubmit="adminAssignNumber(event, '${id}')" class="flex flex-col sm:flex-row gap-2">
+                <input type="text" id="assign-num-${id}" value="${escapeHtml(defaultNum)}" required placeholder="Enter ${escapeHtml(d.method)} number" class="flex-1 px-3 py-2 rounded-lg border border-slate-300 text-xs bg-white" />
+                <div class="flex gap-2">
+                  <button type="submit" class="px-3.5 py-2 rounded-lg bg-indigo-600 text-white text-xs font-semibold hover:bg-indigo-700">Send Number</button>
+                  <button type="button" onclick="adminDepositAction('${id}', 'reject')" class="px-3.5 py-2 rounded-lg bg-rose-600 text-white text-xs font-semibold hover:bg-rose-700">Reject</button>
+                </div>
+              </form>`
+            : ''
+        }
+      </div>`;
+    })
+    .join('');
+}
+
+function renderAdminWithdrawals() {
+  if (!adminDataCache) return;
+  const dateVal = document.getElementById('adm-wd-date')?.value || '';
+  const statusVal = document.getElementById('adm-wd-status')?.value || 'ALL';
+
+  const items = (adminDataCache.withdrawals || []).filter((w) => {
+    const matchDate = !dateVal || String(w.created_at || '').slice(0, 10) === dateVal;
+    const matchStatus = statusVal === 'ALL' || w.status === statusVal;
+    return matchDate && matchStatus;
+  });
+
+  const wdList = document.getElementById('adm-withdrawals-list');
+  if (!items.length) {
+    wdList.innerHTML = '<p class="text-sm text-slate-400">No withdrawals found for this filter.</p>';
+    return;
+  }
+
+  wdList.innerHTML = items
+    .map(
+      (w) => `
+      <div class="p-4 rounded-xl border border-slate-200 bg-slate-50 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <div class="flex items-center gap-2">
+            <span class="font-bold text-sm">${escapeHtml(w.user_name)}</span>
+            ${statusBadge(w.status)}
+          </div>
+          <p class="text-xs text-slate-600 mt-1">${escapeHtml(w.method)} • Amount: <strong>${formatMoney(w.amount)}</strong> • Account: <span class="font-mono font-semibold">${escapeHtml(w.account_number)}</span></p>
+          <p class="text-xs text-slate-500 mt-0.5">📅 Date: <strong>${formatDateTime(w.created_at)}</strong>${w.reviewed_at ? ` • Reviewed: ${formatDateTime(w.reviewed_at)}` : ''}</p>
+          <p class="text-xs text-slate-400">${escapeHtml(w.user_email)}</p>
+        </div>
+        ${
+          w.status === 'PENDING'
+            ? `<div class="flex gap-2 shrink-0">
+                <button onclick="adminWithdrawAction('${escapeHtml(w.id)}', 'approve')" class="px-3.5 py-2 rounded-lg bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700">Approve</button>
+                <button onclick="adminWithdrawAction('${escapeHtml(w.id)}', 'reject')" class="px-3.5 py-2 rounded-lg bg-rose-600 text-white text-xs font-semibold hover:bg-rose-700">Reject & Refund</button>
+              </div>`
+            : ''
+        }
+      </div>`
+    )
+    .join('');
+}
+
+function renderAdminResets() {
+  if (!adminDataCache) return;
+  const resetList = document.getElementById('adm-resets-list');
+  const resets = adminDataCache.passwordResets || [];
+  if (!resets.length) {
+    resetList.innerHTML = '<p class="text-sm text-slate-400">No password reset requests.</p>';
+    return;
+  }
+  resetList.innerHTML = resets
+    .map((r) => {
+      const id = escapeHtml(r.id);
+      return `
+      <div class="p-4 rounded-xl border border-slate-200 bg-slate-50 space-y-2">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div>
+            <div class="flex items-center gap-2">
+              <span class="font-bold text-sm">${escapeHtml(r.user_name)}</span>
+              ${statusBadge(r.status)}
+            </div>
+            <p class="text-xs text-slate-600 mt-1">Email: ${escapeHtml(r.email)} • Mobile: <strong>${escapeHtml(r.phone)}</strong></p>
+            <p class="text-xs text-slate-400">📅 ${formatDateTime(r.created_at)}</p>
+          </div>
+          ${
+            r.status === 'PENDING' || r.status === 'CODE_SENT'
+              ? `<div class="flex gap-2 shrink-0">
+                  <button onclick="adminGenerateResetCode('${id}')" class="px-3.5 py-2 rounded-lg bg-indigo-600 text-white text-xs font-semibold hover:bg-indigo-700">Generate 6-Digit Code</button>
+                  <button onclick="adminRejectReset('${id}')" class="px-3.5 py-2 rounded-lg bg-rose-600 text-white text-xs font-semibold hover:bg-rose-700">Reject</button>
+                </div>`
+              : ''
+          }
+        </div>
+        <div id="reset-code-out-${id}"></div>
+      </div>`;
+    })
+    .join('');
 }
 
 function renderAdminUsers() {
@@ -822,7 +880,7 @@ function renderAdminUsers() {
         <div>
           <p class="font-bold text-sm text-slate-900">${escapeHtml(u.name)} <span class="text-[11px] font-mono text-slate-500">(${escapeHtml(u.referral_code)})</span></p>
           <p class="text-slate-600 mt-0.5">Phone: <strong>${escapeHtml(u.phone)}</strong> • Email: ${escapeHtml(u.email)}</p>
-          <p class="text-slate-400">Joined: ${escapeHtml(u.created_at)}</p>
+          <p class="text-slate-400">📅 Joined: ${formatDateTime(u.created_at)}</p>
         </div>
         <div class="sm:text-right">
           <p class="font-extrabold text-sm text-emerald-700">Balance: ${formatMoney(u.balance)}</p>
@@ -881,7 +939,7 @@ function renderAdminTransactions() {
       <div class="p-3 rounded-xl border border-slate-200 bg-slate-50 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
         <div>
           <p class="font-semibold text-slate-900">${escapeHtml(t.description)}</p>
-          <p class="text-slate-400">${escapeHtml(t.type)} • ${escapeHtml(t.created_at)}</p>
+          <p class="text-slate-400">${escapeHtml(t.type)} • ${formatDateTime(t.created_at)}</p>
         </div>
         <div class="flex items-center gap-2 shrink-0">
           <span class="font-bold">${formatMoney(t.amount)}</span>
