@@ -471,11 +471,11 @@
 
             <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-4">
               <h3 class="font-bold text-base">Manage Daily Tasks (5% / 24h divided among active tasks)</h3>
-              <form onsubmit="handleAddTask(event)" class="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <input type="text" id="adm-task-title" required placeholder="New Task Title" class="px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm" />
+              <<form onsubmit="handleAddTask(event)" class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <input type="text" id="adm-task-title" required placeholder="New Video Task Title" class="px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm" />
                 <input type="text" id="adm-task-desc" required placeholder="Task Description" class="px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm" />
-                <button type="submit" class="px-4 py-2.5 rounded-xl bg-emerald-600 text-white text-sm font-semibold hover:bg-emerald-700">+ Add Task</button>
-              </form>
+                <input type="url" id="adm-task-video" required placeholder="YouTube / Video Link (https://...)" class="px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm" />
+                <button typ
               <div id="adm-tasks-list" class="space-y-3"></div>
             </div>
           </div>
