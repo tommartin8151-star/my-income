@@ -21,7 +21,9 @@ const MIN_WITHDRAW = 300;
 const MAX_WITHDRAW = 50000;
 const DAILY_PERCENT = 0.05;
 const TASK_COOLDOWN_MS = 24 * 60 * 60 * 1000;
+const WITHDRAW_COOLDOWN_MS = 6 * 24 * 60 * 60 * 1000; // 6 days
 const RESET_CODE_TTL_MS = 15 * 60 * 1000;
+const DAYS_OF_WEEK = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
 function loadServiceAccount() {
   const candidates = ['/etc/secrets/firebase.json', path.join(__dirname, 'firebase.json')];
@@ -64,7 +66,9 @@ class FirestoreStore extends session.Store {
   }
 }
 
-const nowIso = () => new Date(Date.now() + 6 * 60 * 60 * 1000).toISOString().replace('T', ' ').slice(0, 19);
+const bdDate = () => new Date(Date.now() + 6 * 60 * 60 * 1000);
+const nowIso = () => bdDate().toISOString().replace('T', ' ').slice(0, 19);
+const getTodayWeekday = () => DAYS_OF_WEEK[bdDate().getUTCDay()];
 const sortByNewest = (arr) => arr.sort((a, b) => (b.created_at_ms || 0) - (a.created_at_ms || 0));
 const sha256 = (str) => crypto.createHash('sha256').update(String(str)).digest('hex');
 
@@ -92,6 +96,34 @@ function validateVideoUrl(raw) {
   return { valid: false, url: '' };
 }
 
+function resolveUserBalances(userData, approvedDepositTotal) {
+  if (userData.deposit_balance !== undefined && userData.earning_balance !== undefined) {
+    const depBal = Number(userData.deposit_balance || 0);
+    const earnBal = Number(userData.earning_balance || 0);
+    return {
+      deposit_balance: depBal,
+      earning_balance: earnBal,
+      total_balance: Number((depBal + earnBal).toFixed(2))
+    };
+  }
+  // Safe backward compatibility for older accounts
+  const depBal = Number(approvedDepositTotal || 0);
+  const earnBal = Math.max(0, Number((Number(userData.balance || 0) - depBal).toFixed(2)));
+  return {
+    deposit_balance: depBal,
+    earning_balance: earnBal,
+    total_balance: Number((depBal + earnBal).toFixed(2))
+  };
+}
+
+function checkWorkClosed(settingsData) {
+  const offDay = settingsData?.weekly_off_day !== undefined ? settingsData.weekly_off_day : 'Friday';
+  const closedNow = Boolean(settingsData?.work_closed_now);
+  const today = getTodayWeekday();
+  const isClosed = closedNow || (offDay && offDay !== 'None' && today === offDay);
+  return { isClosed, offDay, closedNow, today };
+}
+
 async function seedDatabase() {
   try {
     const adminQuery = await db.collection('users').where('is_admin', '==', true).limit(1).get();
@@ -109,6 +141,8 @@ async function seedDatabase() {
             email: ADMIN_EMAIL,
             password_hash: hash,
             balance: 0,
+            deposit_balance: 0,
+            earning_balance: 0,
             referral_code: 'MIADMIN1',
             referred_by: null,
             is_admin: true,
@@ -129,11 +163,14 @@ async function seedDatabase() {
         notice_enabled: false,
         notice_title: 'Notice & Rules',
         notice_body: '',
+        weekly_off_day: 'Friday',
+        work_closed_now: false,
         tasks_v3_video_seeded: false
       });
+    } else if (setSnap.data().weekly_off_day === undefined) {
+      await setRef.set({ weekly_off_day: 'Friday', work_closed_now: false }, { merge: true });
     }
 
-    // Replace old non-video tasks with 5 Video Task templates (activated when Admin adds video_url)
     const refreshedSet = await setRef.get();
     if (!refreshedSet.data()?.tasks_v3_video_seeded) {
       const oldTasks = await db.collection('tasks').get();
@@ -180,12 +217,12 @@ async function requireUser(req, res, next) {
   const snap = await db.collection('users').doc(String(req.session.userId)).get();
   if (!snap.exists) return res.status(401).json({ error: 'Session expired. Please log in again.' });
   const u = snap.data();
+  req.userRaw = u;
   req.user = {
     id: snap.id,
     name: u.name,
     phone: u.phone,
     email: u.email,
-    balance: Number(u.balance || 0),
     referral_code: u.referral_code,
     is_admin: Boolean(u.is_admin),
     created_at: u.created_at
@@ -246,6 +283,8 @@ app.post('/api/auth/register', async (req, res) => {
         email: normalizedEmail,
         password_hash: passwordHash,
         balance: 0,
+        deposit_balance: 0,
+        earning_balance: 0,
         referral_code: newRefCode,
         referred_by: referrerId,
         is_admin: false,
@@ -255,8 +294,14 @@ app.post('/api/auth/register', async (req, res) => {
 
       if (refDocSnap && refDocSnap.exists) {
         const bonus = 50;
-        const oldBal = Number(refDocSnap.data().balance || 0);
-        tx.update(refDocSnap.ref, { balance: oldBal + bonus });
+        const rd = refDocSnap.data();
+        const depBal = Number(rd.deposit_balance ?? 0) + bonus;
+        const earnBal = Number(rd.earning_balance ?? rd.balance ?? 0);
+        tx.update(refDocSnap.ref, {
+          deposit_balance: depBal,
+          earning_balance: earnBal,
+          balance: depBal + earnBal
+        });
         const txRef = db.collection('transactions').doc();
         tx.set(txRef, {
           id: txRef.id,
@@ -264,7 +309,7 @@ app.post('/api/auth/register', async (req, res) => {
           type: 'REFERRAL_BONUS',
           amount: bonus,
           status: 'COMPLETED',
-          description: `Referral bonus for inviting ${cleanName}`,
+          description: `Referral bonus (added to deposit balance) for inviting ${cleanName}`,
           created_at: iso,
           created_at_ms: ms
         });
@@ -402,20 +447,32 @@ app.get('/api/me', requireUser, async (req, res) => {
     if (t.type === 'REFERRAL_BONUS' && t.status === 'COMPLETED') total_referrals += Number(t.amount || 0);
     if (t.type === 'WITHDRAW' && t.status === 'APPROVED') total_withdrawn += Number(t.amount || 0);
   });
+
+  let approvedDepositDocs = 0;
   depSnap.forEach((d) => {
     const dep = d.data();
+    if (dep.status === 'APPROVED') approvedDepositDocs += Number(dep.amount || 0);
     if (['WAITING_NUMBER', 'NUMBER_SENT', 'PENDING'].includes(dep.status)) pending_deposits += Number(dep.amount || 0);
   });
 
+  const balances = resolveUserBalances(req.userRaw, approvedDepositDocs);
   const s = setSnap.data() || {};
+  const workStatus = checkWorkClosed(s);
+
   res.json({
-    user: req.user,
+    user: {
+      ...req.user,
+      balance: balances.total_balance,
+      deposit_balance: balances.deposit_balance,
+      earning_balance: balances.earning_balance
+    },
     stats: { total_deposited, total_tasks, total_referrals, total_withdrawn, pending_deposits },
     notice: {
       enabled: Boolean(s.notice_enabled),
       title: s.notice_title || 'Notice',
       body: s.notice_body || ''
-    }
+    },
+    workStatus
   });
 });
 
@@ -517,6 +574,7 @@ app.get('/api/deposits', requireUser, async (req, res) => {
   res.json({ deposits, adminWhatsappDigits: waDigits });
 });
 
+// Withdraw: ONLY from Task Earning Balance (NOT Deposit Balance) & Once every 6 days!
 app.post('/api/withdrawals', requireUser, async (req, res) => {
   const { method, account_number, amount } = req.body;
   const numAmount = Number(amount);
@@ -531,15 +589,49 @@ app.post('/api/withdrawals', requireUser, async (req, res) => {
   try {
     await db.runTransaction(async (tx) => {
       const userRef = db.collection('users').doc(req.user.id);
-      const userSnap = await tx.get(userRef);
-      const bal = Number(userSnap.data()?.balance || 0);
-      if (bal < numAmount) throw new Error('INSUFFICIENT_BALANCE');
+      const wdQuery = db.collection('withdrawals').where('user_id', '==', req.user.id);
+      const depQuery = db.collection('deposits').where('user_id', '==', req.user.id);
 
-      tx.update(userRef, { balance: bal - numAmount });
+      const [userSnap, wdSnap, depSnap] = await Promise.all([
+        tx.get(userRef),
+        tx.get(wdQuery),
+        tx.get(depQuery)
+      ]);
+
+      // Check 6-day withdrawal cooldown
+      const now = Date.now();
+      let latestNonRejectedMs = 0;
+      wdSnap.forEach((doc) => {
+        const w = doc.data();
+        if (w.status !== 'REJECTED' && Number(w.created_at_ms || 0) > latestNonRejectedMs) {
+          latestNonRejectedMs = Number(w.created_at_ms || 0);
+        }
+      });
+      if (latestNonRejectedMs && now - latestNonRejectedMs < WITHDRAW_COOLDOWN_MS) {
+        throw new Error('WITHDRAW_COOLDOWN');
+      }
+
+      let approvedDepSum = 0;
+      depSnap.forEach((d) => {
+        if (d.data().status === 'APPROVED') approvedDepSum += Number(d.data().amount || 0);
+      });
+
+      const balances = resolveUserBalances(userSnap.data(), approvedDepSum);
+      if (balances.earning_balance < numAmount) {
+        throw new Error('INSUFFICIENT_EARNING_BALANCE');
+      }
+
+      const newEarn = Number((balances.earning_balance - numAmount).toFixed(2));
+      const newTotal = Number((balances.deposit_balance + newEarn).toFixed(2));
+
+      tx.update(userRef, {
+        deposit_balance: balances.deposit_balance,
+        earning_balance: newEarn,
+        balance: newTotal
+      });
+
       const wdRef = db.collection('withdrawals').doc();
-      const ms = Date.now();
       const iso = nowIso();
-
       tx.set(wdRef, {
         id: wdRef.id,
         user_id: req.user.id,
@@ -550,7 +642,7 @@ app.post('/api/withdrawals', requireUser, async (req, res) => {
         amount: numAmount,
         status: 'PENDING',
         created_at: iso,
-        created_at_ms: ms
+        created_at_ms: now
       });
 
       const txRef = db.collection('transactions').doc();
@@ -560,30 +652,69 @@ app.post('/api/withdrawals', requireUser, async (req, res) => {
         type: 'WITHDRAW',
         amount: numAmount,
         status: 'PENDING',
-        description: `${method} withdrawal to ${cleanAcc} - Pending Review`,
+        description: `${method} withdrawal from task earnings to ${cleanAcc} - Pending Review`,
         created_at: iso,
-        created_at_ms: ms
+        created_at_ms: now
       });
     });
-    res.status(201).json({ message: 'Withdrawal request submitted for admin review.' });
+
+    res.status(201).json({ message: 'Withdrawal request submitted! Next withdrawal allowed after 6 days.' });
   } catch (err) {
-    if (err.message === 'INSUFFICIENT_BALANCE') return res.status(400).json({ error: 'Insufficient wallet balance.' });
+    if (err.message === 'WITHDRAW_COOLDOWN') {
+      return res.status(409).json({ error: 'You can only withdraw once every 6 days.' });
+    }
+    if (err.message === 'INSUFFICIENT_EARNING_BALANCE') {
+      return res.status(400).json({ error: 'Insufficient withdrawable task earnings. Deposited money cannot be withdrawn.' });
+    }
     res.status(500).json({ error: 'Could not submit withdrawal request.' });
   }
 });
 
 app.get('/api/withdrawals', requireUser, async (req, res) => {
-  const snap = await db.collection('withdrawals').where('user_id', '==', req.user.id).get();
-  res.json({ withdrawals: sortByNewest(snap.docs.map((d) => ({ id: d.id, ...d.data() }))) });
+  const [wdSnap, depSnap] = await Promise.all([
+    db.collection('withdrawals').where('user_id', '==', req.user.id).get(),
+    db.collection('deposits').where('user_id', '==', req.user.id).get()
+  ]);
+
+  const withdrawals = sortByNewest(wdSnap.docs.map((d) => ({ id: d.id, ...d.data() })));
+  const latestNonRejected = withdrawals.find((w) => w.status !== 'REJECTED');
+  const now = Date.now();
+  const nextUnlockMs = latestNonRejected ? Number(latestNonRejected.created_at_ms || 0) + WITHDRAW_COOLDOWN_MS : 0;
+  const remainingMs = nextUnlockMs > now ? nextUnlockMs - now : 0;
+
+  let approvedDepSum = 0;
+  depSnap.forEach((d) => {
+    if (d.data().status === 'APPROVED') approvedDepSum += Number(d.data().amount || 0);
+  });
+  const balances = resolveUserBalances(req.userRaw, approvedDepSum);
+
+  res.json({
+    withdrawals,
+    remainingMs,
+    earning_balance: balances.earning_balance,
+    deposit_balance: balances.deposit_balance
+  });
 });
 
-// Video-Only Daily Tasks (active & must have video_url)
+// Video-Only Daily Tasks (closed on Weekly Off Day / Holiday!)
 app.get('/api/tasks', requireUser, async (req, res) => {
-  const [depSnap, tasksSnap, claimsSnap] = await Promise.all([
+  const [depSnap, tasksSnap, claimsSnap, setSnap] = await Promise.all([
     db.collection('deposits').where('user_id', '==', req.user.id).get(),
     db.collection('tasks').get(),
-    db.collection('task_claims').where('user_id', '==', req.user.id).get()
+    db.collection('task_claims').where('user_id', '==', req.user.id).get(),
+    db.collection('settings').doc('main').get()
   ]);
+
+  const workStatus = checkWorkClosed(setSnap.data() || {});
+  if (workStatus.isClosed) {
+    return res.json({
+      closedToday: true,
+      offDay: workStatus.offDay,
+      today: workStatus.today,
+      unlocked: false,
+      tasks: []
+    });
+  }
 
   let totalDeposited = 0;
   depSnap.forEach((d) => {
@@ -592,6 +723,8 @@ app.get('/api/tasks', requireUser, async (req, res) => {
 
   if (totalDeposited < MIN_DEPOSIT) {
     return res.json({
+      closedToday: false,
+      offDay: workStatus.offDay,
       unlocked: false,
       totalDeposited,
       minDepositRequired: MIN_DEPOSIT,
@@ -635,6 +768,8 @@ app.get('/api/tasks', requireUser, async (req, res) => {
   }
 
   res.json({
+    closedToday: false,
+    offDay: workStatus.offDay,
     unlocked: true,
     totalDeposited,
     dailyTotalReward,
@@ -653,13 +788,15 @@ app.post('/api/tasks/:id/claim', requireUser, async (req, res) => {
     let perTaskReward = 0;
     let title = '';
     await db.runTransaction(async (tx) => {
+      const setRef = db.collection('settings').doc('main');
       const taskRef = db.collection('tasks').doc(taskId);
       const claimRef = db.collection('task_claims').doc(claimId);
       const userRef = db.collection('users').doc(req.user.id);
       const depQuery = db.collection('deposits').where('user_id', '==', req.user.id);
       const allTasksQuery = db.collection('tasks');
 
-      const [taskSnap, claimSnap, userSnap, depSnap, allTasksSnap] = await Promise.all([
+      const [setSnap, taskSnap, claimSnap, userSnap, depSnap, allTasksSnap] = await Promise.all([
+        tx.get(setRef),
         tx.get(taskRef),
         tx.get(claimRef),
         tx.get(userRef),
@@ -667,6 +804,8 @@ app.post('/api/tasks/:id/claim', requireUser, async (req, res) => {
         tx.get(allTasksQuery)
       ]);
 
+      const workStatus = checkWorkClosed(setSnap.data() || {});
+      if (workStatus.isClosed) throw new Error('WORK_CLOSED_TODAY');
       if (!taskSnap.exists || taskSnap.data().active === false || !taskSnap.data().video_url) {
         throw new Error('NOT_FOUND');
       }
@@ -685,11 +824,18 @@ app.post('/api/tasks/:id/claim', requireUser, async (req, res) => {
 
       perTaskReward = Number(((totalDeposited * DAILY_PERCENT) / activeCount).toFixed(2));
       title = taskSnap.data().title;
-      const bal = Number(userSnap.data()?.balance || 0);
+      const balances = resolveUserBalances(userSnap.data(), totalDeposited);
+      const newEarn = Number((balances.earning_balance + perTaskReward).toFixed(2));
+      const newTotal = Number((balances.deposit_balance + newEarn).toFixed(2));
       const iso = nowIso();
 
       tx.set(claimRef, { user_id: req.user.id, task_id: taskId, last_claimed_ms: now, reward: perTaskReward, created_at: iso });
-      tx.update(userRef, { balance: Number((bal + perTaskReward).toFixed(2)) });
+      tx.update(userRef, {
+        deposit_balance: balances.deposit_balance,
+        earning_balance: newEarn,
+        balance: newTotal
+      });
+
       const txRef = db.collection('transactions').doc();
       tx.set(txRef, {
         id: txRef.id,
@@ -697,14 +843,15 @@ app.post('/api/tasks/:id/claim', requireUser, async (req, res) => {
         type: 'TASK_REWARD',
         amount: perTaskReward,
         status: 'COMPLETED',
-        description: `Video task reward (5% plan): ${title}`,
+        description: `Video task reward (Withdrawable): ${title}`,
         created_at: iso,
         created_at_ms: now
       });
     });
 
-    res.json({ message: `+${perTaskReward} BDT added! Video task hidden for 24 hours.` });
+    res.json({ message: `+${perTaskReward} BDT added to Withdrawable Task Balance! Hidden for 24h.` });
   } catch (err) {
+    if (err.message === 'WORK_CLOSED_TODAY') return res.status(403).json({ error: 'Today is the off day. Tasks are closed today!' });
     if (err.message === 'NOT_FOUND') return res.status(404).json({ error: 'Video task not found or paused.' });
     if (err.message === 'DEPOSIT_REQUIRED') return res.status(403).json({ error: `Approved deposit of at least ${MIN_DEPOSIT} BDT is required.` });
     if (err.message === 'COOLDOWN_ACTIVE') return res.status(409).json({ error: 'You can claim this task again after 24 hours.' });
@@ -783,12 +930,15 @@ app.get('/api/admin/dashboard', requireAdmin, async (req, res) => {
   const users = sortByNewest(
     usersSnap.docs.map((doc) => {
       const u = doc.data();
+      const bal = resolveUserBalances(u, approvedByUser[doc.id] || 0);
       return {
         id: doc.id,
         name: u.name,
         phone: u.phone,
         email: u.email,
-        balance: Number(u.balance || 0),
+        balance: bal.total_balance,
+        deposit_balance: bal.deposit_balance,
+        earning_balance: bal.earning_balance,
         total_deposited: approvedByUser[doc.id] || 0,
         referral_code: u.referral_code,
         created_at: u.created_at,
@@ -813,8 +963,7 @@ app.get('/api/admin/dashboard', requireAdmin, async (req, res) => {
     counts: {
       total_users: users.length,
       pending_deposits: deposits.filter((d) => ['WAITING_NUMBER', 'NUMBER_SENT', 'PENDING'].includes(d.status)).length,
-      pending_withdrawals: withdrawals.filter((w) => w.status === 'PENDING').length,
-      pending_resets: passwordResets.filter((r) => r.status === 'PENDING').length
+      pending_withdrawals: withdrawals.filter((w) => w.status === 'PENDING').length
     },
     users,
     deposits,
@@ -831,8 +980,24 @@ app.get('/api/admin/dashboard', requireAdmin, async (req, res) => {
       enabled: Boolean(s.notice_enabled),
       title: s.notice_title || 'Notice & Rules',
       body: s.notice_body || ''
+    },
+    workSchedule: {
+      weekly_off_day: s.weekly_off_day !== undefined ? s.weekly_off_day : 'Friday',
+      work_closed_now: Boolean(s.work_closed_now)
     }
   });
+});
+
+app.put('/api/admin/work-schedule', requireAdmin, async (req, res) => {
+  const offDay = String(req.body.weekly_off_day || 'Friday');
+  const allowed = ['None', ...DAYS_OF_WEEK];
+  if (!allowed.includes(offDay)) return res.status(400).json({ error: 'Invalid off day.' });
+
+  await db.collection('settings').doc('main').set({
+    weekly_off_day: offDay,
+    work_closed_now: Boolean(req.body.work_closed_now)
+  }, { merge: true });
+  res.json({ message: 'Work schedule updated successfully.' });
 });
 
 app.put('/api/admin/notice', requireAdmin, async (req, res) => {
@@ -886,8 +1051,7 @@ app.patch('/api/admin/tasks/:id/toggle', requireAdmin, async (req, res) => {
 });
 
 app.delete('/api/admin/tasks/:id', requireAdmin, async (req, res) => {
-  const taskId = String(req.params.id);
-  await db.collection('tasks').doc(taskId).delete();
+  await db.collection('tasks').doc(String(req.params.id)).delete();
   res.json({ message: 'Task deleted.' });
 });
 
@@ -943,6 +1107,7 @@ app.post('/api/admin/deposits/:id/assign-number', requireAdmin, async (req, res)
   }
 });
 
+// Deposit approval credits NON-WITHDRAWABLE deposit_balance
 app.post('/api/admin/deposits/:id/approve', requireAdmin, async (req, res) => {
   const depositId = String(req.params.id);
   try {
@@ -954,11 +1119,24 @@ app.post('/api/admin/deposits/:id/approve', requireAdmin, async (req, res) => {
       if (d.status !== 'PENDING' || !d.trx_id) throw new Error('ALREADY_PROCESSED');
 
       const userRef = db.collection('users').doc(d.user_id);
-      const userSnap = await tx.get(userRef);
-      const newBal = Number(userSnap.data()?.balance || 0) + Number(d.amount);
+      const depQuery = db.collection('deposits').where('user_id', '==', d.user_id);
+      const [userSnap, allUserDeps] = await Promise.all([tx.get(userRef), tx.get(depQuery)]);
+
+      let prevApproved = 0;
+      allUserDeps.forEach((doc) => {
+        if (doc.data().status === 'APPROVED') prevApproved += Number(doc.data().amount || 0);
+      });
+
+      const balances = resolveUserBalances(userSnap.data(), prevApproved);
+      const newDep = Number((balances.deposit_balance + Number(d.amount)).toFixed(2));
+      const newTotal = Number((newDep + balances.earning_balance).toFixed(2));
 
       tx.update(depRef, { status: 'APPROVED', reviewed_by: req.admin.id, reviewed_at: nowIso() });
-      tx.update(userRef, { balance: newBal });
+      tx.update(userRef, {
+        deposit_balance: newDep,
+        earning_balance: balances.earning_balance,
+        balance: newTotal
+      });
       const txRef = db.collection('transactions').doc();
       tx.set(txRef, {
         id: txRef.id,
@@ -966,12 +1144,12 @@ app.post('/api/admin/deposits/:id/approve', requireAdmin, async (req, res) => {
         type: 'DEPOSIT',
         amount: d.amount,
         status: 'APPROVED',
-        description: `${d.method} deposit approved by Admin (TrxID: ${d.trx_id})`,
+        description: `${d.method} deposit approved (Non-withdrawable, unlocks 5% tasks, TrxID: ${d.trx_id})`,
         created_at: nowIso(),
         created_at_ms: Date.now()
       });
     });
-    res.json({ message: 'Deposit approved and balance credited.' });
+    res.json({ message: 'Deposit approved and added to Deposit Balance!' });
   } catch {
     res.status(409).json({ error: 'Deposit already processed or user has not submitted TrxID yet.' });
   }
@@ -1033,6 +1211,7 @@ app.post('/api/admin/withdrawals/:id/approve', requireAdmin, async (req, res) =>
   }
 });
 
+// Reject withdrawal refunds back to WITHDRAWABLE earning_balance
 app.post('/api/admin/withdrawals/:id/reject', requireAdmin, async (req, res) => {
   const withdrawId = String(req.params.id);
   try {
@@ -1043,11 +1222,23 @@ app.post('/api/admin/withdrawals/:id/reject', requireAdmin, async (req, res) => 
       const w = wdSnap.data();
 
       const userRef = db.collection('users').doc(w.user_id);
-      const userSnap = await tx.get(userRef);
-      const newBal = Number(userSnap.data()?.balance || 0) + Number(w.amount);
+      const depQuery = db.collection('deposits').where('user_id', '==', w.user_id);
+      const [userSnap, depSnap] = await Promise.all([tx.get(userRef), tx.get(depQuery)]);
+
+      let approvedSum = 0;
+      depSnap.forEach((d) => {
+        if (d.data().status === 'APPROVED') approvedSum += Number(d.data().amount || 0);
+      });
+      const balances = resolveUserBalances(userSnap.data(), approvedSum);
+      const newEarn = Number((balances.earning_balance + Number(w.amount)).toFixed(2));
+      const newTotal = Number((balances.deposit_balance + newEarn).toFixed(2));
 
       tx.update(wdRef, { status: 'REJECTED', reviewed_by: req.admin.id, reviewed_at: nowIso() });
-      tx.update(userRef, { balance: newBal });
+      tx.update(userRef, {
+        deposit_balance: balances.deposit_balance,
+        earning_balance: newEarn,
+        balance: newTotal
+      });
       const txRef = db.collection('transactions').doc();
       tx.set(txRef, {
         id: txRef.id,
@@ -1055,12 +1246,12 @@ app.post('/api/admin/withdrawals/:id/reject', requireAdmin, async (req, res) => 
         type: 'WITHDRAW_REFUND',
         amount: w.amount,
         status: 'COMPLETED',
-        description: `Refunded rejected ${w.method} withdrawal`,
+        description: `Refunded rejected ${w.method} withdrawal to task earnings`,
         created_at: nowIso(),
         created_at_ms: Date.now()
       });
     });
-    res.json({ message: 'Withdrawal rejected and balance refunded.' });
+    res.json({ message: 'Withdrawal rejected and refunded to Task Earnings.' });
   } catch {
     res.status(409).json({ error: 'Withdrawal already processed.' });
   }
