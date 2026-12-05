@@ -102,6 +102,13 @@ function formatRemaining(ms) {
   return `${hrs}h ${mins}m`;
 }
 
+function formatDaysHours(ms) {
+  const totalHrs = Math.max(1, Math.ceil(Number(ms || 0) / 3600000));
+  const days = Math.floor(totalHrs / 24);
+  const hrs = totalHrs % 24;
+  return days > 0 ? `${days}d ${hrs}h` : `${hrs}h`;
+}
+
 function showToast(message, type = 'success') {
   const container = document.getElementById('toast-container');
   const el = document.createElement('div');
@@ -297,7 +304,7 @@ async function logoutUser() {
 async function refreshUserSummary() {
   const data = await api('/api/me');
   currentUser = data.user;
-  document.getElementById('header-balance-text').textContent = formatMoney(currentUser.balance);
+  document.getElementById('header-balance-text').textContent = formatMoney(currentUser.earning_balance);
   return data;
 }
 
@@ -336,7 +343,9 @@ window.addEventListener('hashchange', () => {
 async function loadDashboard() {
   const { user, notice } = await refreshUserSummary();
   document.getElementById('dash-name').textContent = user.name;
-  document.getElementById('dash-balance').textContent = formatMoney(user.balance);
+  document.getElementById('dash-balance').textContent = formatMoney(user.deposit_balance);
+  const earnEl = document.getElementById('dash-earning-balance');
+  if (earnEl) earnEl.textContent = formatMoney(user.earning_balance);
 
   const noticeCard = document.getElementById('dash-notice-card');
   if (notice && notice.enabled && notice.body) {
@@ -373,8 +382,8 @@ async function loadDashboard() {
 
 async function loadWallet() {
   const { user, stats } = await refreshUserSummary();
-  document.getElementById('wallet-available').textContent = formatMoney(user.balance);
-  document.getElementById('wallet-deposited').textContent = formatMoney(stats.total_deposited);
+  document.getElementById('wallet-available').textContent = formatMoney(user.earning_balance);
+  document.getElementById('wallet-deposited').textContent = formatMoney(user.deposit_balance);
   document.getElementById('wallet-tasks').textContent = formatMoney(stats.total_tasks);
   document.getElementById('wallet-referrals').textContent = formatMoney(stats.total_referrals);
   document.getElementById('wallet-pending-dep').textContent = formatMoney(stats.pending_deposits);
@@ -481,17 +490,43 @@ async function loadDepositPage() {
     .join('');
 }
 
-// ==================== WITHDRAW, VIDEO TASKS, REFERRALS, HISTORY ====================
+// ==================== WITHDRAW (6-DAY COOLDOWN & TASK BALANCE ONLY) ====================
 
 async function loadWithdrawPage() {
   await refreshUserSummary();
-  const { withdrawals } = await api('/api/withdrawals');
+  const data = await api('/api/withdrawals');
+  const banner = document.getElementById('withdraw-status-banner');
+  const submitBtn = document.getElementById('wd-submit-btn');
+
+  if (banner) {
+    banner.innerHTML = `
+      <div class="space-y-2">
+        <div class="bg-emerald-50 border border-emerald-200 rounded-2xl p-4 text-xs sm:text-sm text-emerald-900 flex flex-wrap justify-between gap-2">
+          <span>Withdrawable Task Balance: <strong>${formatMoney(data.earning_balance)}</strong></span>
+          <span class="text-slate-600">Locked Deposit: <strong>${formatMoney(data.deposit_balance)}</strong></span>
+        </div>
+        ${
+          data.remainingMs > 0
+            ? `<div class="bg-amber-50 border border-amber-200 rounded-2xl p-4 text-xs sm:text-sm text-amber-900">
+                ⏳ <strong>6-Day Cooldown Active:</strong> You can submit your next withdrawal in <strong>${formatDaysHours(data.remainingMs)}</strong>.
+              </div>`
+            : ''
+        }
+      </div>`;
+  }
+
+  if (submitBtn) {
+    submitBtn.disabled = data.remainingMs > 0;
+    submitBtn.classList.toggle('opacity-50', data.remainingMs > 0);
+    submitBtn.classList.toggle('cursor-not-allowed', data.remainingMs > 0);
+  }
+
   const list = document.getElementById('user-withdrawals-list');
-  if (!withdrawals.length) {
+  if (!data.withdrawals.length) {
     list.innerHTML = '<p class="text-sm text-slate-400">No withdrawal requests yet.</p>';
     return;
   }
-  list.innerHTML = withdrawals
+  list.innerHTML = data.withdrawals
     .map(
       (w) => `
       <div class="flex flex-col sm:flex-row sm:items-center justify-between p-3 rounded-xl bg-slate-50 border border-slate-200 gap-2">
@@ -527,11 +562,24 @@ async function handleWithdraw(e) {
   }
 }
 
+// ==================== VIDEO TASKS (OFF DAY + 15s WATCH + 24H LOCK) ====================
+
 async function loadTasks() {
   await refreshUserSummary();
   const data = await api('/api/tasks');
   const banner = document.getElementById('tasks-status-banner');
   const list = document.getElementById('tasks-list');
+
+  if (data.closedToday) {
+    banner.innerHTML = `
+      <div class="bg-rose-50 border border-rose-200 rounded-2xl p-6 text-center space-y-2">
+        <p class="text-3xl">🏖️</p>
+        <p class="font-bold text-base text-rose-900">Today is Off Day (${escapeHtml(data.today)})</p>
+        <p class="text-sm text-rose-800">Tasks run 6 days a week and stay closed 1 day (${escapeHtml(data.offDay)}). Please come back tomorrow!</p>
+      </div>`;
+    list.innerHTML = '';
+    return;
+  }
 
   if (!data.unlocked) {
     banner.innerHTML = `
@@ -556,7 +604,7 @@ async function loadTasks() {
   banner.innerHTML = `
     <div class="bg-emerald-50 border border-emerald-200 rounded-2xl p-4 text-xs sm:text-sm text-emerald-900">
       <strong>Active 5% Video Plan:</strong> Approved Deposit: <strong>${formatMoney(data.totalDeposited)}</strong> • Daily Total: <strong>${formatMoney(data.dailyTotalReward)}</strong> (${formatMoney(data.perTaskReward)} per video)
-      ${data.remainingMs > 0 ? `<br><span class="text-xs text-emerald-700">Watched videos stay hidden for 24 hours (Next unlock in ${formatRemaining(data.remainingMs)}).</span>` : ''}
+      <br><span class="text-xs text-emerald-700">Weekly Off Day: <strong>${escapeHtml(data.offDay)}</strong>${data.remainingMs > 0 ? ` • Next video unlocks in ${formatRemaining(data.remainingMs)}` : ''}</span>
     </div>`;
 
   if (!data.tasks.length) {
@@ -564,7 +612,7 @@ async function loadTasks() {
       <div class="sm:col-span-2 bg-white p-6 rounded-2xl border border-slate-200 text-center space-y-2">
         <p class="text-2xl">⏳</p>
         <p class="font-bold text-base">All video tasks completed for now!</p>
-        <p class="text-sm text-slate-500">Videos cannot be viewed again until 24 hours pass. Next videos unlock in <strong>${formatRemaining(data.remainingMs)}</strong>.</p>
+        <p class="text-sm text-slate-500">Videos stay hidden for 24 hours. Next unlock in <strong>${formatRemaining(data.remainingMs)}</strong>.</p>
       </div>`;
     return;
   }
@@ -591,11 +639,7 @@ async function loadTasks() {
                 </div>`
               : ''
           }
-          ${
-            rawUrl
-              ? `<a href="${escapeHtml(rawUrl)}" target="_blank" rel="noopener noreferrer" class="inline-block text-xs font-semibold text-indigo-600 hover:underline">Open Video Link ↗</a>`
-              : ''
-          }
+          ${rawUrl ? `<a href="${escapeHtml(rawUrl)}" target="_blank" rel="noopener noreferrer" class="inline-block text-xs font-semibold text-indigo-600 hover:underline">Open Video Link ↗</a>` : ''}
         </div>
         <div id="task-action-wrap-${id}">
           ${
@@ -807,6 +851,11 @@ async function loadAdminDashboard() {
   document.getElementById('adm-notice-title').value = data.notice?.title || '';
   document.getElementById('adm-notice-body').value = data.notice?.body || '';
 
+  const offEl = document.getElementById('adm-off-day');
+  const closedEl = document.getElementById('adm-work-closed-now');
+  if (offEl) offEl.value = data.workSchedule?.weekly_off_day || 'Friday';
+  if (closedEl) closedEl.checked = Boolean(data.workSchedule?.work_closed_now);
+
   renderAdminDeposits();
   renderAdminWithdrawals();
   renderAdminResets();
@@ -979,8 +1028,8 @@ function renderAdminUsers() {
           <p class="text-slate-400">📅 Joined: ${formatDateTime(u.created_at)}</p>
         </div>
         <div class="sm:text-right">
-          <p class="font-extrabold text-sm text-emerald-700">Balance: ${formatMoney(u.balance)}</p>
-          <p class="text-slate-500">Approved Deposit: ${formatMoney(u.total_deposited)}</p>
+          <p class="font-extrabold text-sm text-emerald-700">Task Wallet: ${formatMoney(u.earning_balance)}</p>
+          <p class="text-slate-500">Deposit (Locked): ${formatMoney(u.deposit_balance)}</p>
         </div>
       </div>`
     )
@@ -1046,6 +1095,23 @@ function renderAdminTransactions() {
       </div>`
     )
     .join('');
+}
+
+async function handleUpdateWorkSchedule(e) {
+  e.preventDefault();
+  try {
+    const res = await api('/api/admin/work-schedule', {
+      method: 'PUT',
+      body: JSON.stringify({
+        weekly_off_day: document.getElementById('adm-off-day').value,
+        work_closed_now: document.getElementById('adm-work-closed-now').checked
+      })
+    });
+    showToast(res.message);
+    await loadAdminDashboard();
+  } catch (err) {
+    showToast(err.message, 'error');
+  }
 }
 
 async function handleUpdateNotice(e) {
